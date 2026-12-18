@@ -65,6 +65,6 @@ class SecretCipherTest {
 
     private static ToolgateProperties properties(String masterKey) {
         return new ToolgateProperties(Map.of(), new Pinning(PinMode.TRUST_ON_FIRST_USE), new Audit(true, 4096),
-                new Admin("k", null), new Secrets(masterKey, null), null);
+                new Admin("k", null, null), new Secrets(masterKey, null), null);
     }
 }

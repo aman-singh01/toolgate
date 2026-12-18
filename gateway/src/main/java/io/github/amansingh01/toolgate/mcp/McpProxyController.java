@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.amansingh01.toolgate.config.ToolgateProperties;
 import io.github.amansingh01.toolgate.config.ToolgateProperties.Upstream;
+import io.github.amansingh01.toolgate.metrics.GatewayMetrics;
 import java.util.regex.Pattern;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -34,11 +35,14 @@ public class McpProxyController {
     private final ToolgateProperties properties;
     private final McpGatewayService gateway;
     private final ObjectMapper mapper;
+    private final GatewayMetrics metrics;
 
-    public McpProxyController(ToolgateProperties properties, McpGatewayService gateway, ObjectMapper mapper) {
+    public McpProxyController(ToolgateProperties properties, McpGatewayService gateway, ObjectMapper mapper,
+                              GatewayMetrics metrics) {
         this.properties = properties;
         this.gateway = gateway;
         this.mapper = mapper;
+        this.metrics = metrics;
     }
 
     @PostMapping(path = "/mcp/{upstream}", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -61,8 +65,15 @@ public class McpProxyController {
                             AGENT_SESSION_HEADER + " must be 1 to 128 letters, digits or . _ : @ -", null));
         }
 
-        GatewayResult result = gateway.handle(upstream, target, message, sessionId, protocolVersion,
-                agentSessionKey(upstream, sessionId, agentSession));
+        long started = System.nanoTime();
+        metrics.startRequest();
+        GatewayResult result;
+        try {
+            result = gateway.handle(upstream, target, message, sessionId, protocolVersion,
+                    agentSessionKey(upstream, sessionId, agentSession));
+        } finally {
+            metrics.finishRequest(upstream, message.path("method").asText(null), System.nanoTime() - started);
+        }
         HttpHeaders headers = new HttpHeaders();
         if (result.sessionId() != null) {
             headers.set(UpstreamClient.SESSION_HEADER, result.sessionId());

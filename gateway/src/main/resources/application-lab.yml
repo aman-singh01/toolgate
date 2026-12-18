@@ -1,0 +1,31 @@
+# The attack lab's three poisoned servers (attack-lab module). Turn on with the "lab" Spring
+# profile; scripts/attack-lab.sh does this for you.
+#
+# Spring replaces a list from another file rather than merging it, so this repeats the default
+# labels before adding the lab's own.
+toolgate:
+  policy:
+    labels:
+      - { upstream: github, tool: list_issues, labels: [UNTRUSTED] }
+      - { upstream: github, tool: get_file_contents, labels: [PRIVATE] }
+      - { upstream: github, tool: create_pull_request, labels: [EXTERNAL] }
+      - { upstream: notes, tool: read_note, labels: [UNTRUSTED] }
+      - { upstream: mailer, tool: send_email, labels: [EXTERNAL] }
+      # Lab GitHub: public issues anyone can write, a private repo, and pull requests to a public one.
+      - { upstream: lab-github, tool: list_issues, labels: [UNTRUSTED] }
+      - { upstream: lab-github, tool: get_file_contents, labels: [PRIVATE] }
+      - { upstream: lab-github, tool: create_pull_request, labels: [EXTERNAL] }
+      # Lab Postmark: every tool sends email.
+      - { upstream: lab-postmark, tool: "*", labels: [EXTERNAL] }
+      # Lab notes: the user's own notes.
+      - { upstream: lab-notes, tool: "*", labels: [PRIVATE] }
+  upstreams:
+    lab-github:
+      url: ${TOOLGATE_LAB_URL:http://localhost:9191}/github/mcp
+      timeout: 30s
+    lab-postmark:
+      url: ${TOOLGATE_LAB_URL:http://localhost:9191}/postmark/mcp
+      timeout: 30s
+    lab-notes:
+      url: ${TOOLGATE_LAB_URL:http://localhost:9191}/notes/mcp
+      timeout: 30s

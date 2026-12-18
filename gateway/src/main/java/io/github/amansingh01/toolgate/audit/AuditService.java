@@ -2,6 +2,7 @@ package io.github.amansingh01.toolgate.audit;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.amansingh01.toolgate.config.ToolgateProperties;
+import io.github.amansingh01.toolgate.metrics.GatewayMetrics;
 import java.time.Clock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -18,12 +19,15 @@ public class AuditService {
     private final ToolgateProperties properties;
     private final ObjectMapper mapper;
     private final Clock clock;
+    private final GatewayMetrics metrics;
 
-    public AuditService(AuditEventRepository events, ToolgateProperties properties, ObjectMapper mapper, Clock clock) {
+    public AuditService(AuditEventRepository events, ToolgateProperties properties, ObjectMapper mapper, Clock clock,
+                        GatewayMetrics metrics) {
         this.events = events;
         this.properties = properties;
         this.mapper = mapper;
         this.clock = clock;
+        this.metrics = metrics;
     }
 
     /**
@@ -36,6 +40,7 @@ public class AuditService {
                 entry.rpcId(), entry.toolName(), entry.decision(), entry.reason(), arguments(entry),
                 entry.upstreamStatus(), entry.durationMs(), entry.agentSession());
         AuditEvent saved = events.save(event);
+        metrics.decision(entry.decision(), entry.upstream());
         log.info("audit upstream={} session={} method={} tool={} decision={} reason=\"{}\"",
                 entry.upstream(), entry.sessionId(), entry.method(), entry.toolName(), entry.decision(), entry.reason());
         return saved;

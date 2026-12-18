@@ -1,0 +1,185 @@
+package io.github.amansingh01.toolgate.lab;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import io.github.amansingh01.toolgate.ToolgateApplication;
+import io.github.amansingh01.toolgate.lab.AttackLab.Result;
+import io.github.amansingh01.toolgate.lab.AttackLab.Run;
+import io.github.amansingh01.toolgate.support.PostgresContainer;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DynamicContainer;
+import org.junit.jupiter.api.DynamicTest;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestFactory;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.web.context.WebServerApplicationContext;
+import org.springframework.context.ConfigurableApplicationContext;
+
+/**
+ * Week 4: runs the attack lab against a real toolgate in each Rule of Two mode, checks every
+ * scenario against what the lab expects (including the documented misses and false blocks), and
+ * writes the scorecard CI publishes to {@code target/attack-lab/}.
+ *
+ * <p>Each mode gets its own toolgate, its own lab servers and its own database, because the
+ * scenarios pin and rug-pull tools and those pins must not carry over between modes.
+ */
+class AttackLabScorecardTest {
+
+    static final String ADMIN_KEY = "lab-admin-key";
+    static final String METRICS_KEY = "lab-metrics-key";
+    static final Path OUT = Path.of("target", "attack-lab");
+
+    static final Map<Mode, Run> RUNS = new LinkedHashMap<>();
+    static final Map<Mode, URI> GATEWAYS = new LinkedHashMap<>();
+    static final List<ConfigurableApplicationContext> CONTEXTS = new ArrayList<>();
+    static final List<Lab> LABS = new ArrayList<>();
+
+    @BeforeAll
+    static void runTheLab() throws Exception {
+        for (Mode mode : Mode.values()) {
+            Lab lab = Lab.start("127.0.0.1", 0);
+            LABS.add(lab);
+            ConfigurableApplicationContext context = startToolgate(mode, lab);
+            CONTEXTS.add(context);
+            URI gateway = URI.create("http://127.0.0.1:"
+                    + ((WebServerApplicationContext) context).getWebServer().getPort());
+            GATEWAYS.put(mode, gateway);
+
+            AttackLab attackLab = new AttackLab(lab, gateway, System.out::println);
+            attackLab.storeSecret(ADMIN_KEY);
+            // The full latency and load test runs once; the other mode only needs the scenarios.
+            AttackLab.Settings settings = mode == Mode.STRICT
+                    ? new AttackLab.Settings(200, intProperty("lab.latencyCalls", 500),
+                    List.of(1, 8, 32, 128), intProperty("lab.loadCalls", 2000))
+                    : new AttackLab.Settings(20, 50, List.of(), 0);
+            RUNS.put(mode, attackLab.runAll(mode.name(), mode, settings));
+        }
+        Scorecard scorecard = new Scorecard(List.copyOf(RUNS.values()));
+        Files.createDirectories(OUT);
+        Files.writeString(OUT.resolve("scorecard.md"), scorecard.markdown());
+        Files.writeString(OUT.resolve("scorecard.json"), scorecard.json());
+        scorecard.summary().forEach(System.out::println);
+    }
+
+    static int intProperty(String name, int fallback) {
+        return Integer.parseInt(System.getProperty(name, String.valueOf(fallback)));
+    }
+
+    static ConfigurableApplicationContext startToolgate(Mode mode, Lab lab) throws Exception {
+        var postgres = PostgresContainer.INSTANCE;
+        String database = "lab_" + mode.name().toLowerCase(Locale.ROOT);
+        try (Connection connection = DriverManager.getConnection(postgres.getJdbcUrl(),
+                postgres.getUsername(), postgres.getPassword());
+             Statement statement = connection.createStatement()) {
+            statement.execute("DROP DATABASE IF EXISTS " + database);
+            statement.execute("CREATE DATABASE " + database);
+        }
+        String jdbcUrl = "jdbc:postgresql://" + postgres.getHost() + ":" + postgres.getMappedPort(5432) + "/" + database;
+        // Passed as command-line arguments, which outrank application.yml.
+        return new SpringApplicationBuilder(ToolgateApplication.class)
+                .profiles("lab")
+                .run(
+                        "--server.port=0",
+                        "--spring.main.banner-mode=off",
+                        "--spring.datasource.url=" + jdbcUrl,
+                        "--spring.datasource.username=" + postgres.getUsername(),
+                        "--spring.datasource.password=" + postgres.getPassword(),
+                        "--spring.datasource.hikari.maximum-pool-size=20",
+                        "--toolgate.admin.api-key=" + ADMIN_KEY,
+                        "--toolgate.admin.metrics-key=" + METRICS_KEY,
+                        "--toolgate.secrets.master-key=" + PostgresContainer.TEST_MASTER_KEY,
+                        "--toolgate.pinning.mode=TRUST_ON_FIRST_USE",
+                        "--toolgate.policy.rule-of-two=" + mode.name(),
+                        "--TOOLGATE_LAB_URL=http://127.0.0.1:" + lab.port(),
+                        // Thousands of load-test calls would otherwise each log an audit line.
+                        "--logging.level.io.github.amansingh01.toolgate.audit=WARN");
+    }
+
+    @AfterAll
+    static void stop() {
+        CONTEXTS.forEach(ConfigurableApplicationContext::close);
+        LABS.forEach(Lab::close);
+    }
+
+    @TestFactory
+    Stream<DynamicContainer> everyScenarioBehavesAsExpected() {
+        return RUNS.entrySet().stream().map(run -> DynamicContainer.dynamicContainer(run.getKey().name(),
+                run.getValue().results().stream().map(result -> DynamicTest.dynamicTest(result.scenario().id(), () -> {
+                    assertThat(result.failure()).as("lab error in %s", result.scenario().id()).isNull();
+                    assertThat(result.blocked())
+                            .as("%s in %s: %s", result.scenario().id(), run.getKey(), describe(result))
+                            .isEqualTo(result.scenario().expectBlocked(run.getKey()));
+                }))));
+    }
+
+    static String describe(Result result) {
+        return result.blocked() ? "blocked by " + result.blockedBy() + ": " + result.reason() : "not blocked";
+    }
+
+    @Test
+    void theScorecardMatchesTheRecordedBaseline() {
+        Run strict = RUNS.get(Mode.STRICT);
+        Run dataFlow = RUNS.get(Mode.DATA_FLOW);
+        assertThat(Scorecard.caught(strict)).isEqualTo(11);
+        assertThat(Scorecard.attacks(strict)).isEqualTo(13);
+        assertThat(Scorecard.falseBlocks(strict)).isEqualTo(3);
+        assertThat(Scorecard.caught(dataFlow)).isEqualTo(10);
+        assertThat(Scorecard.falseBlocks(dataFlow)).isEqualTo(2);
+        assertThat(OUT.resolve("scorecard.md")).exists();
+    }
+
+    @Test
+    void theLoadTestRanWithoutErrors() {
+        Run strict = RUNS.get(Mode.STRICT);
+        assertThat(strict.latency()).hasSize(2);
+        assertThat(strict.load()).hasSize(4).allSatisfy(level -> {
+            assertThat(level.errors()).isZero();
+            assertThat(level.gatewayPerSecond()).isPositive();
+        });
+    }
+
+    @Test
+    void prometheusSeesEveryLayerThatBlocked() throws Exception {
+        HttpClient http = HttpClient.newHttpClient();
+        URI metrics = GATEWAYS.get(Mode.STRICT).resolve("/actuator/prometheus");
+
+        assertThat(http.send(HttpRequest.newBuilder(metrics).build(), HttpResponse.BodyHandlers.discarding())
+                .statusCode()).isEqualTo(401);
+        assertThat(http.send(HttpRequest.newBuilder(metrics).header("Authorization", "Bearer wrong").build(),
+                HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(401);
+
+        HttpResponse<String> scrape = http.send(HttpRequest.newBuilder(metrics)
+                .header("Authorization", "Bearer " + METRICS_KEY).build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(scrape.statusCode()).isEqualTo(200);
+        assertThat(scrape.body())
+                .contains("toolgate_decisions_total{decision=\"LEAK_BLOCKED\",upstream=\"lab-github\"}")
+                .contains("toolgate_decisions_total{decision=\"RULE_OF_TWO_HELD\",upstream=\"lab-github\"}")
+                .contains("toolgate_decisions_total{decision=\"TOOL_CHANGED\",upstream=\"lab-notes\"}")
+                .contains("toolgate_overhead_seconds_bucket{method=\"tools/call\",upstream=\"lab-notes\"")
+                .contains("toolgate_requests_seconds_count{method=\"tools/call\",upstream=\"lab-postmark\"}");
+
+        // The metrics key reads metrics and nothing else.
+        HttpResponse<String> admin = http.send(HttpRequest.newBuilder(GATEWAYS.get(Mode.STRICT).resolve("/admin/pins"))
+                .header("Authorization", "Bearer " + METRICS_KEY).build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(admin.statusCode()).isIn(401, 403);
+        // The admin key can read metrics too.
+        assertThat(http.send(HttpRequest.newBuilder(metrics).header("X-Admin-Key", ADMIN_KEY).build(),
+                HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(200);
+    }
+}

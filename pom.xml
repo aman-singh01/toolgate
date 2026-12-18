@@ -13,12 +13,13 @@
 
     <groupId>io.github.aman-singh01</groupId>
     <artifactId>toolgate-parent</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>0.1.0</version>
     <packaging>pom</packaging>
     <name>toolgate</name>
     <description>Security gateway between AI agents and MCP tool servers</description>
 
     <modules>
+        <module>attack-lab</module>
         <module>gateway</module>
         <module>demo-server</module>
     </modules>

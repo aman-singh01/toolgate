@@ -1,4 +1,5 @@
 # One command demo: docker compose up --build
+# Attack lab, Prometheus and Grafana: scripts/attack-lab.sh (uses the "lab" and "metrics" profiles)
 services:
   postgres:
     image: postgres:16-alpine
@@ -49,6 +50,12 @@ services:
       TOOLGATE_RULE_OF_TWO: ${TOOLGATE_RULE_OF_TWO:-STRICT}
       # Demo only. Encrypts stored secrets. Set your own: TOOLGATE_MASTER_KEY=$(openssl rand -base64 32)
       TOOLGATE_MASTER_KEY: ${TOOLGATE_MASTER_KEY:-ZGVtby1vbmx5LW1hc3Rlci1rZXktY2hhbmdlLW1lISE=}
+      # Demo only. Lets Prometheus read /actuator/prometheus and nothing else.
+      TOOLGATE_METRICS_KEY: ${TOOLGATE_METRICS_KEY:-local-demo-metrics-key}
+      # "lab" adds the attack lab's three poisoned servers as upstreams.
+      SPRING_PROFILES_ACTIVE: ${TOOLGATE_PROFILES:-default}
+      TOOLGATE_LAB_URL: http://attack-lab:9191
+      TOOLGATE_DB_POOL_SIZE: ${TOOLGATE_DB_POOL_SIZE:-10}
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:
@@ -56,6 +63,55 @@ services:
         condition: service_healthy
       notes-server:
         condition: service_started
+
+  # The attack lab: three deliberately poisoned MCP servers and a scripted agent in one process.
+  # It attacks toolgate, prints the scorecard and exits non-zero if anything behaves unexpectedly.
+  attack-lab:
+    profiles: [lab]
+    build:
+      context: .
+      args:
+        MODULE: attack-lab
+        JAR: attack-lab-exec
+    command: ["run"]
+    environment:
+      TOOLGATE_URL: http://toolgate:8080
+      TOOLGATE_ADMIN_KEY: ${TOOLGATE_ADMIN_KEY:-local-demo-admin-key}
+      LAB_RULE_OF_TWO: ${TOOLGATE_RULE_OF_TWO:-STRICT}
+      LAB_PORT: "9191"
+      LAB_OUT: /tmp/results
+      LAB_LATENCY_CALLS: ${LAB_LATENCY_CALLS:-500}
+      LAB_LOAD_AGENTS: ${LAB_LOAD_AGENTS:-1,8,32,128}
+      LAB_LOAD_CALLS: ${LAB_LOAD_CALLS:-2000}
+    depends_on:
+      toolgate:
+        condition: service_started
+
+  prometheus:
+    profiles: [metrics]
+    image: prom/prometheus:v3.5.0
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "127.0.0.1:9091:9090"
+    depends_on:
+      - toolgate
+
+  grafana:
+    profiles: [metrics]
+    image: grafana/grafana:12.1.0
+    environment:
+      # Local demo: open the dashboard without logging in, read only.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/toolgate.json
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus
 
 volumes:
   toolgate-db:

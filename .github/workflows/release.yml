@@ -1,0 +1,42 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Build and test
+        run: mvn -B verify
+      - name: Write the release notes
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          # This version's section of the changelog, then the scorecard from this build.
+          awk -v v="$version" '
+            /^## \[/ { if (found) exit; if (index($0, "[" v "]")) { found = 1; next } }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          printf '\n' >> notes.md
+          cat gateway/target/attack-lab/scorecard.md >> notes.md
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp gateway/target/toolgate.jar "toolgate-${GITHUB_REF_NAME}.jar"
+          cp attack-lab/target/attack-lab-exec.jar "toolgate-attack-lab-${GITHUB_REF_NAME}.jar"
+          cp demo-server/target/notes-server.jar "toolgate-demo-servers-${GITHUB_REF_NAME}.jar"
+          cp gateway/target/attack-lab/scorecard.json "attack-lab-scorecard-${GITHUB_REF_NAME}.json"
+          gh release create "$GITHUB_REF_NAME" --title "toolgate ${GITHUB_REF_NAME}" --notes-file notes.md \
+            "toolgate-${GITHUB_REF_NAME}.jar" "toolgate-attack-lab-${GITHUB_REF_NAME}.jar" \
+            "toolgate-demo-servers-${GITHUB_REF_NAME}.jar" "attack-lab-scorecard-${GITHUB_REF_NAME}.json"

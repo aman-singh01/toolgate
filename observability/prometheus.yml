@@ -1,0 +1,13 @@
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  - job_name: toolgate
+    metrics_path: /actuator/prometheus
+    # The demo's metrics key (TOOLGATE_METRICS_KEY in docker-compose.yml). It can read metrics and
+    # nothing else. Change both together if you set your own.
+    authorization:
+      type: Bearer
+      credentials: local-demo-metrics-key
+    static_configs:
+      - targets: ["toolgate:8080"]

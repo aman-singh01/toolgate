@@ -18,9 +18,22 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
-      # Testcontainers starts Postgres on the runner's Docker.
+      # Testcontainers starts Postgres on the runner's Docker. The attack lab runs here too:
+      # AttackLabScorecardTest fails the build if any scenario behaves differently than expected.
       - name: Build and test
         run: mvn -B verify
+      - name: Publish the attack lab scorecard
+        if: always()
+        run: |
+          if [ -f gateway/target/attack-lab/scorecard.md ]; then
+            cat gateway/target/attack-lab/scorecard.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: attack-lab-scorecard
+          path: gateway/target/attack-lab/
+          if-no-files-found: ignore
 
   docker:
     runs-on: ubuntu-latest
@@ -28,3 +41,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build the demo images
         run: docker compose build
+      # The same lab, against toolgate's real image in Docker Compose.
+      - name: Run the attack lab in Docker
+        env:
+          COMPOSE_PROFILES: lab
+          LAB_LATENCY_CALLS: "200"
+          LAB_LOAD_AGENTS: "1,8,32"
+          LAB_LOAD_CALLS: "1000"
+        run: scripts/attack-lab.sh

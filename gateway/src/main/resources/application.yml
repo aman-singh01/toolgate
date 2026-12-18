@@ -8,6 +8,8 @@ spring:
     url: ${TOOLGATE_DB_URL:jdbc:postgresql://localhost:5432/toolgate}
     username: ${TOOLGATE_DB_USER:toolgate}
     password: ${TOOLGATE_DB_PASSWORD:toolgate}
+    hikari:
+      maximum-pool-size: ${TOOLGATE_DB_POOL_SIZE:10}
   jpa:
     open-in-view: false
     hibernate:
@@ -23,7 +25,12 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,prometheus
+  metrics:
+    distribution:
+      percentiles-histogram:
+        toolgate.requests: true
+        toolgate.overhead: true
 
 toolgate:
   pinning:
@@ -38,6 +45,9 @@ toolgate:
     api-key: ${TOOLGATE_ADMIN_KEY}
     # Optional second key that can only approve or deny held calls (/admin/approvals).
     approver-key: ${TOOLGATE_APPROVER_KEY:}
+    # Optional key that can only read /actuator/prometheus, sent as "Authorization: Bearer <key>".
+    # The admin key works there too.
+    metrics-key: ${TOOLGATE_METRICS_KEY:}
   policy:
     # STRICT: hold any call that would give one session untrusted input, private data and a way
     #         to send data out (the Rule of Two).

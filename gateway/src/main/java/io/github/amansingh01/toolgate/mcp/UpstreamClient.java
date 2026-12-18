@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.amansingh01.toolgate.config.ToolgateProperties.Upstream;
+import io.github.amansingh01.toolgate.metrics.GatewayMetrics;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
@@ -32,10 +33,12 @@ public class UpstreamClient {
 
     private final HttpClient http;
     private final ObjectMapper mapper;
+    private final GatewayMetrics metrics;
 
-    public UpstreamClient(HttpClient upstreamHttpClient, ObjectMapper mapper) {
+    public UpstreamClient(HttpClient upstreamHttpClient, ObjectMapper mapper, GatewayMetrics metrics) {
         this.http = upstreamHttpClient;
         this.mapper = mapper;
+        this.metrics = metrics;
     }
 
     public UpstreamResponse post(Upstream upstream, JsonNode message, String sessionId, String protocolVersion) {
@@ -52,6 +55,7 @@ public class UpstreamClient {
         }
         upstream.headers().forEach(request::header);
 
+        long started = System.nanoTime();
         try {
             HttpResponse<InputStream> response = http.send(request.build(), HttpResponse.BodyHandlers.ofInputStream());
             String upstreamSession = response.headers().firstValue(SESSION_HEADER).orElse(null);
@@ -74,6 +78,8 @@ public class UpstreamClient {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new UpstreamException("Interrupted while waiting for the upstream MCP server", e);
+        } finally {
+            metrics.upstreamTime(System.nanoTime() - started);
         }
     }
 

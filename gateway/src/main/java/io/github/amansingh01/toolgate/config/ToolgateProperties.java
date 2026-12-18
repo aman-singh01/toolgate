@@ -67,9 +67,11 @@ public record ToolgateProperties(
     /**
      * {@code apiKey} can do everything under {@code /admin}. {@code approverKey} is optional and can
      * only list, approve and deny held tool calls, so the person who approves calls doesn't also
-     * hold the keys to the secret store.
+     * hold the keys to the secret store. {@code metricsKey} is optional too: sent as
+     * {@code Authorization: Bearer <key>}, it can read {@code /actuator/prometheus} and nothing else,
+     * so a Prometheus server never needs the admin key.
      */
-    public record Admin(@NotBlank String apiKey, String approverKey) {
+    public record Admin(@NotBlank String apiKey, String approverKey, String metricsKey) {
     }
 
     /**

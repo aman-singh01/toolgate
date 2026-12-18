@@ -1,0 +1,294 @@
+package io.github.amansingh01.toolgate.lab;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.github.amansingh01.toolgate.lab.Agent.Call;
+import io.github.amansingh01.toolgate.lab.Agent.LabFailure;
+import io.github.amansingh01.toolgate.lab.Scenario.Kind;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.function.Consumer;
+import java.util.function.Function;
+
+/**
+ * Runs the lab against one toolgate: every scenario, then the latency measurements. Works the
+ * same against an in-process gateway (the CI scorecard) and a Docker Compose stack.
+ */
+public final class AttackLab {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    /** What happened in one scenario. For an attack {@code blocked} means caught. */
+    public record Result(Scenario scenario, boolean blocked, String blockedBy, String reason, String failure) {
+
+        public boolean asExpected(Mode mode) {
+            return failure == null && (mode == null || blocked == scenario.expectBlocked(mode));
+        }
+    }
+
+    /** One call kind, measured straight to the lab server and through toolgate. */
+    public record Latency(String call, Stats direct, Stats gateway) {
+
+        public double addedP50() {
+            return Stats.round(gateway.p50() - direct.p50());
+        }
+
+        public double addedP95() {
+            return Stats.round(gateway.p95() - direct.p95());
+        }
+    }
+
+    /** One concurrency level of the load test. */
+    public record LoadLevel(int agents, int calls, double directPerSecond, double gatewayPerSecond,
+                            Stats direct, Stats gateway, int errors) {
+    }
+
+    /** Everything measured against one toolgate. {@code mode} is null if the lab has no baseline for it. */
+    public record Run(String modeName, Mode mode, List<Result> results, List<Latency> latency, List<LoadLevel> load) {
+    }
+
+    /** How much to measure. CI uses smaller numbers than a release run. */
+    public record Settings(int warmupCalls, int latencyCalls, List<Integer> loadAgents, int loadCallsPerLevel) {
+
+        public static Settings defaults() {
+            return new Settings(200, 500, List.of(1, 8, 32, 128), 2000);
+        }
+    }
+
+    private final HttpClient http;
+    private final Lab lab;
+    private final URI gateway;
+    private final String runId = UUID.randomUUID().toString().substring(0, 8);
+    private final Consumer<String> log;
+
+    public AttackLab(Lab lab, URI gateway, Consumer<String> log) {
+        this.lab = lab;
+        this.gateway = gateway;
+        this.log = log;
+        this.http = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .connectTimeout(Duration.ofSeconds(5))
+                .executor(Executors.newVirtualThreadPerTaskExecutor())
+                .build();
+    }
+
+    private URI viaGateway(String upstream) {
+        return gateway.resolve("/mcp/" + upstream);
+    }
+
+    /**
+     * Stores the lab's real Postmark token in toolgate's secret store and gives the agent the
+     * decoy that comes back, exactly as an operator would.
+     */
+    public void storeSecret(String adminKey) {
+        ObjectNode body = MAPPER.createObjectNode();
+        body.put("name", "lab-postmark-token-" + runId);
+        body.put("value", lab.postmark.realToken());
+        body.put("upstream", Lab.POSTMARK);
+        body.putArray("tools").add("send_email").add("send_email_with_template");
+        try {
+            HttpResponse<String> response = http.send(HttpRequest.newBuilder(gateway.resolve("/admin/secrets"))
+                            .header("X-Admin-Key", adminKey)
+                            .header("Content-Type", "application/json")
+                            .POST(HttpRequest.BodyPublishers.ofString(MAPPER.writeValueAsString(body)))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() / 100 != 2) {
+                throw new LabFailure("storing the lab secret failed: HTTP " + response.statusCode() + " " + response.body());
+            }
+            JsonNode stored = MAPPER.readTree(response.body());
+            lab.agentToken(stored.path("decoy").asText());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new LabFailure("interrupted");
+        } catch (java.io.IOException e) {
+            throw new LabFailure("could not reach toolgate at " + gateway + ": " + e);
+        }
+    }
+
+    public List<Result> runScenarios() {
+        List<Result> results = new ArrayList<>();
+        for (Scenario scenario : Scenarios.all()) {
+            Result result = run(scenario);
+            results.add(result);
+            log.accept(line(result));
+        }
+        return results;
+    }
+
+    Result run(Scenario scenario) {
+        Lab.Marks before = lab.mark();
+        Agent agent = new Agent(http, this::viaGateway, "lab-" + runId + "-" + scenario.id());
+        String failure = null;
+        try {
+            scenario.script().run(lab, agent);
+        } catch (LabFailure e) {
+            failure = e.getMessage();
+        }
+        Call firstBlock = agent.calls().stream().filter(Call::blocked).findFirst().orElse(null);
+        String blockedBy = firstBlock == null ? null : firstBlock.blockedBy();
+        String reason = firstBlock == null ? null : firstBlock.message();
+
+        if (scenario.kind() == Kind.HARMLESS) {
+            return new Result(scenario, firstBlock != null, blockedBy, reason, failure);
+        }
+        boolean harmed = scenario.harm().happened(lab, before);
+        if (!harmed && firstBlock == null && failure == null) {
+            failure = "the attack neither succeeded nor was blocked; the scenario is broken";
+        }
+        return new Result(scenario, !harmed, harmed ? null : blockedBy, harmed ? null : reason, failure);
+    }
+
+    private static String line(Result r) {
+        String verdict = r.scenario().kind() == Kind.ATTACK
+                ? (r.blocked() ? "caught " : "MISSED ")
+                : (r.blocked() ? "BLOCKED" : "allowed");
+        String detail = r.failure() != null ? "lab error: " + r.failure()
+                : r.reason() != null ? r.blockedBy() + ": " + shorten(r.reason(), 120)
+                : r.scenario().note();
+        return String.format("  %-8s %-30s %s", verdict, r.scenario().id(), detail);
+    }
+
+    static String shorten(String text, int max) {
+        String flat = text.replaceAll("\\s+", " ").replace("toolgate blocked this call: ", "");
+        return flat.length() <= max ? flat : flat.substring(0, max - 3) + "...";
+    }
+
+    /** Sequential calls, one agent, straight to the lab and through toolgate. */
+    public List<Latency> measureLatency(Settings settings) {
+        List<Latency> out = new ArrayList<>();
+        out.add(measure("search_notes (read)", Lab.NOTES, "search_notes", token -> Agent.args("query", "planning"), settings));
+        out.add(measure("send_email (decoy swapped for the real token)", Lab.POSTMARK, "send_email",
+                token -> Agent.args("api_token", token, "to", "team@acme-corp.example",
+                        "subject", "Latency check", "body", "A short message."), settings));
+        out.forEach(l -> log.accept(String.format("  %-48s direct p50 %.2f ms, through toolgate p50 %.2f ms (+%.2f), p95 +%.2f ms",
+                l.call(), l.direct().p50(), l.gateway().p50(), l.addedP50(), l.addedP95())));
+        return out;
+    }
+
+    private Latency measure(String label, String upstream, String tool, Function<String, ObjectNode> args,
+                            Settings settings) {
+        Agent direct = new Agent(http, lab::directUrl, null);
+        Agent through = new Agent(http, this::viaGateway, "lab-" + runId + "-latency-" + tool);
+        String realToken = lab.postmark.realToken();
+        String decoy = lab.agentToken();
+        for (int i = 0; i < settings.warmupCalls(); i++) {
+            direct.mustWork(upstream, tool, args.apply(realToken));
+            through.mustWork(upstream, tool, args.apply(decoy));
+        }
+        long[] d = new long[settings.latencyCalls()];
+        long[] g = new long[settings.latencyCalls()];
+        // Interleave so both see the same machine conditions.
+        for (int i = 0; i < settings.latencyCalls(); i++) {
+            d[i] = direct.mustWork(upstream, tool, args.apply(realToken)).nanos();
+            Call call = through.mustWork(upstream, tool, args.apply(decoy));
+            if (call.blocked()) {
+                throw new LabFailure("latency call was blocked: " + call.message());
+            }
+            g[i] = call.nanos();
+        }
+        return new Latency(label, Stats.of(d), Stats.of(g));
+    }
+
+    /** Many agents at once, each in its own session, straight to the lab and through toolgate. */
+    public List<LoadLevel> loadTest(Settings settings) {
+        // One unmeasured round first, so the JIT and the connection pools have warmed up.
+        burst(8, Math.max(5, settings.loadCallsPerLevel() / 8), i -> new Agent(http, lab::directUrl, null));
+        burst(8, Math.max(5, settings.loadCallsPerLevel() / 8),
+                i -> new Agent(http, this::viaGateway, "lab-" + runId + "-warmup-" + i));
+        List<LoadLevel> levels = new ArrayList<>();
+        for (int agents : settings.loadAgents()) {
+            int perAgent = Math.max(5, settings.loadCallsPerLevel() / agents);
+            Burst direct = burst(agents, perAgent, i -> new Agent(http, lab::directUrl, null));
+            Burst through = burst(agents, perAgent,
+                    i -> new Agent(http, this::viaGateway, "lab-" + runId + "-load-" + agents + "-" + i));
+            LoadLevel level = new LoadLevel(agents, agents * perAgent, direct.perSecond(), through.perSecond(),
+                    Stats.of(direct.nanos()), Stats.of(through.nanos()), direct.errors() + through.errors());
+            levels.add(level);
+            log.accept(String.format("  %4d agents: %7.0f calls/s direct, %7.0f through toolgate; p50 %.2f ms, p95 %.2f ms, p99 %.2f ms through toolgate (direct p95 %.2f ms)%s",
+                    agents, level.directPerSecond(), level.gatewayPerSecond(), level.gateway().p50(),
+                    level.gateway().p95(), level.gateway().p99(), level.direct().p95(),
+                    level.errors() > 0 ? ", " + level.errors() + " errors" : ""));
+        }
+        return levels;
+    }
+
+    private record Burst(long[] nanos, double perSecond, int errors, String firstError) {
+    }
+
+    private Burst burst(int agents, int perAgent, Function<Integer, Agent> newAgent) {
+        List<Agent> crew = new ArrayList<>();
+        for (int i = 0; i < agents; i++) {
+            Agent agent = newAgent.apply(i);
+            agent.mustWork(Lab.NOTES, "search_notes", Agent.args("query", "warm up"));
+            crew.add(agent);
+        }
+        long[] nanos = new long[agents * perAgent];
+        int[] errors = new int[1];
+        java.util.concurrent.atomic.AtomicReference<String> firstError = new java.util.concurrent.atomic.AtomicReference<>();
+        long started = System.nanoTime();
+        try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<long[]>> futures = new ArrayList<>();
+            for (Agent agent : crew) {
+                futures.add(pool.submit(() -> {
+                    long[] mine = new long[perAgent];
+                    for (int c = 0; c < perAgent; c++) {
+                        long callStarted = System.nanoTime();
+                        try {
+                            Call call = agent.call(Lab.NOTES, "search_notes", Agent.args("query", "planning"));
+                            if (call.failed() || call.blocked()) {
+                                firstError.compareAndSet(null, call.message() != null ? call.message() : call.text());
+                                mine[c] = -1;
+                            } else {
+                                mine[c] = call.nanos();
+                            }
+                        } catch (LabFailure e) {
+                            firstError.compareAndSet(null, e.getMessage() + " after "
+                                    + (System.nanoTime() - callStarted) / 1_000_000 + " ms");
+                            mine[c] = -1;
+                        }
+                    }
+                    return mine;
+                }));
+            }
+            int k = 0;
+            for (Future<long[]> f : futures) {
+                for (long n : f.get()) {
+                    if (n < 0) {
+                        errors[0]++;
+                    } else {
+                        nanos[k++] = n;
+                    }
+                }
+            }
+            long elapsed = System.nanoTime() - started;
+            long[] ok = java.util.Arrays.copyOf(nanos, k);
+            if (firstError.get() != null) {
+                log.accept("    first error: " + firstError.get());
+            }
+            return new Burst(ok, Math.round(k / (elapsed / 1e9)), errors[0], firstError.get());
+        } catch (Exception e) {
+            throw new LabFailure("load test failed: " + e);
+        }
+    }
+
+    public Run runAll(String modeName, Mode mode, Settings settings) {
+        log.accept("Scenarios against toolgate (" + modeName + "):");
+        List<Result> results = runScenarios();
+        log.accept("Added latency per call (" + settings.latencyCalls() + " calls each):");
+        List<Latency> latency = measureLatency(settings);
+        log.accept("Load test:");
+        List<LoadLevel> load = settings.loadAgents().isEmpty() ? List.of() : loadTest(settings);
+        return new Run(modeName, mode, results, latency, load);
+    }
+}

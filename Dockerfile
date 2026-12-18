@@ -1,12 +1,15 @@
-# Builds either app from this repo:
-#   docker build --build-arg MODULE=gateway     --build-arg JAR=toolgate     -t toolgate .
-#   docker build --build-arg MODULE=demo-server --build-arg JAR=notes-server -t notes-server .
+# Builds any of the apps in this repo:
+#   docker build --build-arg MODULE=gateway     --build-arg JAR=toolgate        -t toolgate .
+#   docker build --build-arg MODULE=demo-server --build-arg JAR=notes-server    -t notes-server .
+#   docker build --build-arg MODULE=attack-lab  --build-arg JAR=attack-lab-exec -t toolgate-attack-lab .
 FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /src
 COPY pom.xml .
 COPY gateway/pom.xml gateway/
 COPY demo-server/pom.xml demo-server/
-RUN mvn -B -q -pl gateway,demo-server -am dependency:go-offline || true
+COPY attack-lab/pom.xml attack-lab/
+RUN mvn -B -q -pl gateway,demo-server,attack-lab -am dependency:go-offline || true
+COPY attack-lab attack-lab
 COPY gateway gateway
 COPY demo-server demo-server
 RUN mvn -B -q -DskipTests package
