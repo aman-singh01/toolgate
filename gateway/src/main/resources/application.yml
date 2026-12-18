@@ -1,0 +1,42 @@
+spring:
+  application:
+    name: toolgate
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${TOOLGATE_DB_URL:jdbc:postgresql://localhost:5432/toolgate}
+    username: ${TOOLGATE_DB_USER:toolgate}
+    password: ${TOOLGATE_DB_PASSWORD:toolgate}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+
+server:
+  port: ${PORT:8080}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+toolgate:
+  pinning:
+    # TRUST_ON_FIRST_USE: pin new tools automatically, block them if they change later.
+    # REQUIRE_APPROVAL: hide new tools until an admin approves them.
+    mode: ${TOOLGATE_PIN_MODE:TRUST_ON_FIRST_USE}
+  audit:
+    store-arguments: true
+    max-argument-chars: 4096
+  admin:
+    # No default on purpose: toolgate refuses to start without an admin key.
+    api-key: ${TOOLGATE_ADMIN_KEY}
+  upstreams:
+    notes:
+      url: ${TOOLGATE_NOTES_URL:http://localhost:9090/mcp}
+      timeout: 30s

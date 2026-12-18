@@ -1,0 +1,24 @@
+package io.github.amansingh01.toolgate.pinning;
+
+/** The verdict on one tool, either while listing tools or before a call. */
+public record ToolCheck(String upstream, String toolName, Outcome outcome, Long pinId, String reason) {
+
+    public enum Outcome {
+        /** Pinned, approved and unchanged. */
+        ALLOWED,
+        /** Seen for the first time and pinned on trust (trust-on-first-use mode). */
+        NEWLY_PINNED,
+        /** Waiting for an admin to approve its first version. */
+        PENDING_APPROVAL,
+        /** Its definition no longer matches the approved pin. */
+        CHANGED,
+        /** An admin rejected it. */
+        REJECTED,
+        /** toolgate has never seen this tool in a tools/list reply. */
+        UNKNOWN
+    }
+
+    public boolean usable() {
+        return outcome == Outcome.ALLOWED || outcome == Outcome.NEWLY_PINNED;
+    }
+}

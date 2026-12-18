@@ -1,0 +1,50 @@
+# One command demo: docker compose up --build
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: toolgate
+      POSTGRES_USER: toolgate
+      POSTGRES_PASSWORD: toolgate
+    volumes:
+      - toolgate-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U toolgate -d toolgate"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # A deliberately malicious MCP server for the demo. Never point a real agent at it.
+  notes-server:
+    build:
+      context: .
+      args:
+        MODULE: demo-server
+        JAR: notes-server
+    ports:
+      - "127.0.0.1:9090:9090"
+
+  toolgate:
+    build:
+      context: .
+      args:
+        MODULE: gateway
+        JAR: toolgate
+    environment:
+      TOOLGATE_DB_URL: jdbc:postgresql://postgres:5432/toolgate
+      TOOLGATE_DB_USER: toolgate
+      TOOLGATE_DB_PASSWORD: toolgate
+      TOOLGATE_NOTES_URL: http://notes-server:9090/mcp
+      TOOLGATE_PIN_MODE: TRUST_ON_FIRST_USE
+      # Demo only. Set your own: TOOLGATE_ADMIN_KEY=... docker compose up
+      TOOLGATE_ADMIN_KEY: ${TOOLGATE_ADMIN_KEY:-local-demo-admin-key}
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      notes-server:
+        condition: service_started
+
+volumes:
+  toolgate-db:

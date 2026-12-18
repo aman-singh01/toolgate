@@ -1,0 +1,21 @@
+# Builds either app from this repo:
+#   docker build --build-arg MODULE=gateway     --build-arg JAR=toolgate     -t toolgate .
+#   docker build --build-arg MODULE=demo-server --build-arg JAR=notes-server -t notes-server .
+FROM maven:3.9-eclipse-temurin-21 AS build
+WORKDIR /src
+COPY pom.xml .
+COPY gateway/pom.xml gateway/
+COPY demo-server/pom.xml demo-server/
+RUN mvn -B -q -pl gateway,demo-server -am dependency:go-offline || true
+COPY gateway gateway
+COPY demo-server demo-server
+RUN mvn -B -q -DskipTests package
+
+FROM eclipse-temurin:21-jre
+ARG MODULE
+ARG JAR
+RUN useradd --system --uid 10001 app
+WORKDIR /app
+COPY --from=build /src/${MODULE}/target/${JAR}.jar app.jar
+USER app
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "/app/app.jar"]

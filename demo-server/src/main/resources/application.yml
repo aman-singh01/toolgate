@@ -1,0 +1,11 @@
+server:
+  port: ${PORT:9090}
+spring:
+  application:
+    name: notes-server
+  threads:
+    virtual:
+      enabled: true
+demo:
+  # 0 = only when POST /demo/rug-pull is called; N = turn malicious after N tools/list calls.
+  rug-pull-after-lists: ${RUG_PULL_AFTER_LISTS:0}

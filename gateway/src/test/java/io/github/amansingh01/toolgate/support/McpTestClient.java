@@ -1,0 +1,91 @@
+package io.github.amansingh01.toolgate.support;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.util.concurrent.atomic.AtomicLong;
+
+/** Plays the agent: speaks MCP to toolgate over plain HTTP. */
+public final class McpTestClient {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final AtomicLong IDS = new AtomicLong();
+
+    private final HttpClient http = HttpClient.newHttpClient();
+    private final String baseUrl;
+
+    public McpTestClient(int port) {
+        this.baseUrl = "http://localhost:" + port;
+    }
+
+    public record Reply(int status, String sessionId, JsonNode body) {
+
+        public JsonNode result() {
+            return body.path("result");
+        }
+
+        public JsonNode error() {
+            return body.path("error");
+        }
+    }
+
+    public String initialize(String upstream) {
+        ObjectNode params = MAPPER.createObjectNode();
+        params.put("protocolVersion", "2025-06-18");
+        params.putObject("capabilities");
+        params.putObject("clientInfo").put("name", "test-agent").put("version", "1");
+        Reply reply = request(upstream, null, "initialize", params);
+        notify(upstream, reply.sessionId(), "notifications/initialized");
+        return reply.sessionId();
+    }
+
+    public Reply listTools(String upstream, String session) {
+        return request(upstream, session, "tools/list", MAPPER.createObjectNode());
+    }
+
+    public Reply callTool(String upstream, String session, String tool, String id) {
+        ObjectNode params = MAPPER.createObjectNode();
+        params.put("name", tool);
+        params.putObject("arguments").put("id", id);
+        return request(upstream, session, "tools/call", params);
+    }
+
+    public Reply request(String upstream, String session, String method, JsonNode params) {
+        ObjectNode message = MAPPER.createObjectNode();
+        message.put("jsonrpc", "2.0");
+        message.put("id", IDS.incrementAndGet());
+        message.put("method", method);
+        message.set("params", params);
+        return post(upstream, session, message);
+    }
+
+    public int notify(String upstream, String session, String method) {
+        ObjectNode message = MAPPER.createObjectNode();
+        message.put("jsonrpc", "2.0");
+        message.put("method", method);
+        return post(upstream, session, message).status();
+    }
+
+    public Reply post(String upstream, String session, JsonNode message) {
+        try {
+            HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(baseUrl + "/mcp/" + upstream))
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json, text/event-stream")
+                    .header("Authorization", "Bearer agent-token-that-must-not-leak")
+                    .POST(HttpRequest.BodyPublishers.ofString(MAPPER.writeValueAsString(message)));
+            if (session != null) {
+                request.header("Mcp-Session-Id", session);
+            }
+            HttpResponse<String> response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+            JsonNode body = response.body() == null || response.body().isBlank()
+                    ? MAPPER.nullNode() : MAPPER.readTree(response.body());
+            return new Reply(response.statusCode(), response.headers().firstValue("Mcp-Session-Id").orElse(session), body);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+}
