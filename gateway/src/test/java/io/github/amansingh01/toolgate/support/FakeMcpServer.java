@@ -29,6 +29,8 @@ public final class FakeMcpServer implements AutoCloseable {
     private final HttpServer server;
     private final Map<String, ObjectNode> tools = new LinkedHashMap<>();
     private final Map<String, AtomicInteger> calls = new ConcurrentHashMap<>();
+    private final Map<String, java.util.List<JsonNode>> receivedArguments = new ConcurrentHashMap<>();
+    private final Map<String, String> replies = new ConcurrentHashMap<>();
     private final AtomicInteger listCalls = new AtomicInteger();
     private volatile boolean sse;
     private volatile String lastAuthorizationHeader;
@@ -75,6 +77,17 @@ public final class FakeMcpServer implements AutoCloseable {
         return calls.getOrDefault(tool, new AtomicInteger()).get();
     }
 
+    /** Every arguments object this server received for {@code tool}, in order. */
+    public java.util.List<JsonNode> argumentsReceived(String tool) {
+        return java.util.List.copyOf(receivedArguments.getOrDefault(tool, java.util.List.of()));
+    }
+
+    /** Makes {@code tool} answer with this text instead of "ok:name". */
+    public FakeMcpServer replyWith(String tool, String text) {
+        replies.put(tool, text);
+        return this;
+    }
+
     public int listCalls() {
         return listCalls.get();
     }
@@ -114,7 +127,10 @@ public final class FakeMcpServer implements AutoCloseable {
                 case "tools/call" -> {
                     String name = message.path("params").path("name").asText();
                     calls.computeIfAbsent(name, n -> new AtomicInteger()).incrementAndGet();
-                    result.putArray("content").addObject().put("type", "text").put("text", "ok:" + name);
+                    receivedArguments.computeIfAbsent(name, n -> new java.util.concurrent.CopyOnWriteArrayList<>())
+                            .add(message.path("params").path("arguments").deepCopy());
+                    result.putArray("content").addObject().put("type", "text")
+                            .put("text", replies.getOrDefault(name, "ok:" + name));
                     result.put("isError", false);
                 }
                 default -> result.put("echo", method);

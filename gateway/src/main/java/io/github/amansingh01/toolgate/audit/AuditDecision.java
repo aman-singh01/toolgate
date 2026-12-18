@@ -20,5 +20,13 @@ public enum AuditDecision {
     /** An admin approved a tool version. */
     ADMIN_APPROVED,
     /** An admin rejected a tool. */
-    ADMIN_REJECTED
+    ADMIN_REJECTED,
+    /** A message blocked because it carried a decoy outside the one place it may be used. */
+    LEAK_BLOCKED,
+    /** A real secret found in an upstream reply and replaced with its decoy before the agent saw it. */
+    SECRET_REDACTED,
+    /** An admin stored a new secret. */
+    SECRET_STORED,
+    /** An admin revoked a secret; its decoy stays a tripwire. */
+    SECRET_REVOKED
 }

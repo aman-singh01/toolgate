@@ -12,7 +12,8 @@ import org.springframework.validation.annotation.Validated;
 
 /**
  * Everything toolgate needs to know at startup: which MCP servers sit behind it,
- * how strict pinning is, what the audit log keeps and how admins authenticate.
+ * how strict pinning is, what the audit log keeps, how admins authenticate and how stored
+ * secrets are encrypted.
  */
 @Validated
 @ConfigurationProperties(prefix = "toolgate")
@@ -20,7 +21,8 @@ public record ToolgateProperties(
         @Valid Map<String, Upstream> upstreams,
         @Valid @NotNull Pinning pinning,
         @Valid @NotNull Audit audit,
-        @Valid @NotNull Admin admin) {
+        @Valid @NotNull Admin admin,
+        @Valid @NotNull Secrets secrets) {
 
     public ToolgateProperties {
         upstreams = upstreams == null ? Map.of() : Map.copyOf(new LinkedHashMap<>(upstreams));
@@ -56,5 +58,17 @@ public record ToolgateProperties(
     }
 
     public record Admin(@NotBlank String apiKey) {
+    }
+
+    /**
+     * The secret store. {@code masterKey} is a base64-encoded 256-bit AES key that encrypts every
+     * real credential at rest. {@code refreshInterval} is how often each instance reloads the store,
+     * so several toolgate instances behind a load balancer agree within that window.
+     */
+    public record Secrets(@NotBlank String masterKey, Duration refreshInterval) {
+
+        public Secrets {
+            refreshInterval = refreshInterval == null ? Duration.ofSeconds(30) : refreshInterval;
+        }
     }
 }

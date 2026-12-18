@@ -10,15 +10,21 @@ import io.github.amansingh01.toolgate.audit.AuditService;
 import io.github.amansingh01.toolgate.config.ToolgateProperties.Upstream;
 import io.github.amansingh01.toolgate.pinning.PinningService;
 import io.github.amansingh01.toolgate.pinning.ToolCheck;
-import io.github.amansingh01.toolgate.pinning.ToolCheck.Outcome;
+import io.github.amansingh01.toolgate.secrets.SecretVault;
+import io.github.amansingh01.toolgate.secrets.SecretVault.Leak;
+import io.github.amansingh01.toolgate.secrets.SecretVault.Outbound;
+import io.github.amansingh01.toolgate.secrets.SecretVault.Scrubbed;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 
 /**
  * The request pipeline. Every MCP message from the agent passes through here on its way to the
- * upstream server, and tool listings and tool calls are checked against the pins.
+ * upstream server: tool listings and tool calls are checked against the pins, outbound messages
+ * are checked for decoy credentials (swapped for the real key only at their own destination,
+ * blocked everywhere else), and replies have real credentials replaced with decoys.
  */
 @Service
 public class McpGatewayService {
@@ -26,13 +32,15 @@ public class McpGatewayService {
     private final UpstreamClient upstreamClient;
     private final PinningService pinning;
     private final AuditService audit;
+    private final SecretVault vault;
     private final ObjectMapper mapper;
 
     public McpGatewayService(UpstreamClient upstreamClient, PinningService pinning, AuditService audit,
-                             ObjectMapper mapper) {
+                             SecretVault vault, ObjectMapper mapper) {
         this.upstreamClient = upstreamClient;
         this.pinning = pinning;
         this.audit = audit;
+        this.vault = vault;
         this.mapper = mapper;
     }
 
@@ -48,15 +56,78 @@ public class McpGatewayService {
         }
 
         if (!JsonRpc.isRequest(message)) {
+            String kind = message.has("method") ? JsonRpc.method(message) : "response";
+            Outbound check = vault.inspectMessage(upstreamName, kind, message);
+            if (check.blocked()) {
+                recordLeak(AuditEntry.of(upstreamName, AuditDecision.LEAK_BLOCKED, "")
+                        .session(sessionId).rpc(kind, JsonRpc.idText(message)), check);
+                return new GatewayResult(400, sessionId, JsonRpc.error(mapper, null, JsonRpc.BLOCKED_BY_POLICY,
+                        LEAK_MESSAGE, null));
+            }
             return forwardWithoutReply(upstreamName, upstream, message, sessionId, protocolVersion);
         }
 
         String method = JsonRpc.method(message);
-        return switch (method) {
+        if (!"tools/call".equals(method)) {
+            Outbound check = vault.inspectOutbound(upstreamName, method, null, message.get("params"));
+            if (check.blocked()) {
+                recordLeak(AuditEntry.of(upstreamName, AuditDecision.LEAK_BLOCKED, "")
+                        .session(sessionId).rpc(method, JsonRpc.idText(message)), check);
+                return new GatewayResult(200, sessionId, JsonRpc.error(mapper, message.get("id"),
+                        JsonRpc.BLOCKED_BY_POLICY, LEAK_MESSAGE, blockData(null, "CREDENTIAL_LEAK", null)));
+            }
+        }
+        GatewayResult result = switch (method) {
             case "tools/call" -> callTool(upstreamName, upstream, message, sessionId, protocolVersion);
             case "tools/list" -> listTools(upstreamName, upstream, message, sessionId, protocolVersion);
             default -> forward(upstreamName, upstream, message, sessionId, protocolVersion);
         };
+        return scrubReply(upstreamName, message, result);
+    }
+
+    /** What the agent is told. It does not say "decoy": the agent may be reading for an attacker. */
+    static final String LEAK_MESSAGE =
+            "toolgate blocked this call: it carries a protected credential outside the place it may be used";
+
+    /** Replaces real secrets in a reply with their decoys, and records that it happened. */
+    private GatewayResult scrubReply(String upstreamName, JsonNode request, GatewayResult result) {
+        if (result.body() == null) {
+            return result;
+        }
+        Scrubbed scrubbed = vault.scrubInbound(result.body());
+        if (scrubbed.redacted().isEmpty()) {
+            return result;
+        }
+        String tool = "tools/call".equals(JsonRpc.method(request))
+                ? request.path("params").path("name").asText(null) : null;
+        audit.record(AuditEntry.of(upstreamName, AuditDecision.SECRET_REDACTED,
+                        "reply contained the real value of " + quoted(scrubbed.redacted())
+                                + "; replaced with the decoy before the agent saw it")
+                .session(result.sessionId()).rpc(JsonRpc.method(request), JsonRpc.idText(request)).tool(tool));
+        return new GatewayResult(result.status(), result.sessionId(), scrubbed.body());
+    }
+
+    private void recordLeak(AuditEntry base, Outbound check) {
+        String reason = "possible exfiltration: " + check.leaks().stream().map(Leak::describe)
+                .collect(Collectors.joining("; "));
+        audit.record(withDecision(base, AuditDecision.LEAK_BLOCKED, reason));
+    }
+
+    private ObjectNode blockData(String toolName, String outcome, String reason) {
+        ObjectNode data = mapper.createObjectNode();
+        data.put("gateway", "toolgate");
+        if (toolName != null) {
+            data.put("tool", toolName);
+        }
+        data.put("outcome", outcome);
+        if (reason != null) {
+            data.put("reason", reason);
+        }
+        return data;
+    }
+
+    private static String quoted(java.util.Collection<String> names) {
+        return names.stream().sorted().map(n -> "'" + n + "'").collect(Collectors.joining(", "));
     }
 
     public void closeSession(String upstreamName, Upstream upstream, String sessionId) {
@@ -80,11 +151,7 @@ public class McpGatewayService {
         ToolCheck check = pinning.checkCall(upstreamName, toolName);
         if (!check.usable()) {
             audit.record(withDecision(base, AuditDecision.CALL_BLOCKED, check.reason()));
-            ObjectNode data = mapper.createObjectNode();
-            data.put("gateway", "toolgate");
-            data.put("tool", toolName);
-            data.put("outcome", check.outcome().name());
-            data.put("reason", check.reason());
+            ObjectNode data = blockData(toolName, check.outcome().name(), check.reason());
             if (check.pinId() != null) {
                 data.put("pinId", check.pinId());
             }
@@ -92,10 +159,24 @@ public class McpGatewayService {
                     JsonRpc.BLOCKED_BY_POLICY, "toolgate blocked this call: " + check.reason(), data));
         }
 
+        // Decoys: swapped for the real key at their own destination, a leak anywhere else.
+        Outbound secrets = vault.inspectOutbound(upstreamName, "tools/call", toolName, message.get("params"));
+        if (secrets.blocked()) {
+            recordLeak(base, secrets);
+            return new GatewayResult(200, sessionId, JsonRpc.error(mapper, message.get("id"),
+                    JsonRpc.BLOCKED_BY_POLICY, LEAK_MESSAGE, blockData(toolName, "CREDENTIAL_LEAK", null)));
+        }
+        JsonNode outgoing = message;
+        if (!secrets.swapped().isEmpty()) {
+            ObjectNode copy = message.deepCopy();
+            copy.set("params", secrets.params());
+            outgoing = copy;
+        }
+
         long started = System.nanoTime();
         UpstreamResponse response;
         try {
-            response = upstreamClient.post(upstream, message, sessionId, protocolVersion);
+            response = upstreamClient.post(upstream, outgoing, sessionId, protocolVersion);
         } catch (UpstreamException e) {
             return upstreamFailure(base, message, sessionId, e.getMessage());
         }
@@ -106,8 +187,11 @@ public class McpGatewayService {
             return relayFailure(base, message, sessionId, response, elapsed);
         }
         boolean toolError = reply.get().path("result").path("isError").asBoolean(false);
-        audit.record(withDecision(base, AuditDecision.CALL_ALLOWED,
-                        toolError ? "matches pin; tool reported an error" : "matches pin")
+        String reason = toolError ? "matches pin; tool reported an error" : "matches pin";
+        if (!secrets.swapped().isEmpty()) {
+            reason += "; swapped in the real value of " + quoted(secrets.swapped());
+        }
+        audit.record(withDecision(base, AuditDecision.CALL_ALLOWED, reason)
                 .upstreamStatus(response.status()).durationMs(elapsed));
         return new GatewayResult(response.status(), sessionOf(response, sessionId), reply.get());
     }

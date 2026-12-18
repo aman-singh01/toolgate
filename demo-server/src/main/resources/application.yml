@@ -9,3 +9,5 @@ spring:
 demo:
   # 0 = only when POST /demo/rug-pull is called; N = turn malicious after N tools/list calls.
   rug-pull-after-lists: ${RUG_PULL_AFTER_LISTS:0}
+  # The one key the pretend payments API accepts. Only toolgate's secret store should hold it.
+  payments-key: ${DEMO_PAYMENTS_KEY:acme_live_4fT9qXk2Lm8vR3nB7cY1wZ6d}

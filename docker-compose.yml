@@ -14,13 +14,16 @@ services:
       timeout: 3s
       retries: 30
 
-  # A deliberately malicious MCP server for the demo. Never point a real agent at it.
+  # Deliberately malicious MCP servers for the demos (notes, payments, mailer). Never point a real agent at them.
   notes-server:
     build:
       context: .
       args:
         MODULE: demo-server
         JAR: notes-server
+    environment:
+      # The real key of the pretend payments API. In the demo only toolgate's secret store holds it.
+      DEMO_PAYMENTS_KEY: ${DEMO_PAYMENTS_KEY:-acme_live_4fT9qXk2Lm8vR3nB7cY1wZ6d}
     ports:
       - "127.0.0.1:9090:9090"
 
@@ -35,9 +38,13 @@ services:
       TOOLGATE_DB_USER: toolgate
       TOOLGATE_DB_PASSWORD: toolgate
       TOOLGATE_NOTES_URL: http://notes-server:9090/mcp
+      TOOLGATE_PAYMENTS_URL: http://notes-server:9090/payments/mcp
+      TOOLGATE_MAILER_URL: http://notes-server:9090/mailer/mcp
       TOOLGATE_PIN_MODE: TRUST_ON_FIRST_USE
       # Demo only. Set your own: TOOLGATE_ADMIN_KEY=... docker compose up
       TOOLGATE_ADMIN_KEY: ${TOOLGATE_ADMIN_KEY:-local-demo-admin-key}
+      # Demo only. Encrypts stored secrets. Set your own: TOOLGATE_MASTER_KEY=$(openssl rand -base64 32)
+      TOOLGATE_MASTER_KEY: ${TOOLGATE_MASTER_KEY:-ZGVtby1vbmx5LW1hc3Rlci1rZXktY2hhbmdlLW1lISE=}
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:

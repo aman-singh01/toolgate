@@ -57,6 +57,7 @@ class GatewayIntegrationTest {
         registry.add("spring.datasource.username", postgres::getUsername);
         registry.add("spring.datasource.password", postgres::getPassword);
         registry.add("toolgate.admin.api-key", () -> ADMIN_KEY);
+        registry.add("toolgate.secrets.master-key", () -> PostgresContainer.TEST_MASTER_KEY);
         registry.add("toolgate.pinning.mode", () -> "TRUST_ON_FIRST_USE");
         registry.add("toolgate.upstreams.notes.url", NOTES::url);
         registry.add("toolgate.upstreams.rugpull.url", RUG_PULL::url);

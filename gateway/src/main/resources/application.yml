@@ -36,7 +36,19 @@ toolgate:
   admin:
     # No default on purpose: toolgate refuses to start without an admin key.
     api-key: ${TOOLGATE_ADMIN_KEY}
+  secrets:
+    # Base64 of 32 random bytes; encrypts every stored credential. Generate: openssl rand -base64 32
+    # No default on purpose: toolgate refuses to start without it.
+    master-key: ${TOOLGATE_MASTER_KEY}
+    refresh-interval: 30s
   upstreams:
     notes:
       url: ${TOOLGATE_NOTES_URL:http://localhost:9090/mcp}
+      timeout: 30s
+    # The week 2 demo's pretend payments API and email tool (both in demo-server).
+    payments:
+      url: ${TOOLGATE_PAYMENTS_URL:http://localhost:9090/payments/mcp}
+      timeout: 30s
+    mailer:
+      url: ${TOOLGATE_MAILER_URL:http://localhost:9090/mailer/mcp}
       timeout: 30s
