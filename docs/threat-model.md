@@ -87,8 +87,15 @@ The same lab measures what the controls get wrong and what they cost:
   design (any change to an approved tool waits for a person, even a harmless one); the others are
   sessions that held all three labels for an innocent reason, and in `DATA_FLOW` a repo name that
   also appeared in a file the agent read.
-- **Latency.** Every decision is written to the audit log before the reply, so each call pays for
-  one database write. See the scorecard in the README for numbers.
+- **Latency.** Audit rows are stored in batches since v0.2, so a call no longer waits for its own
+  database write. See the README for numbers.
+- **The audit window.** A decision can be made up to `max-lag` (2 seconds by default) before its
+  row is stored. If the database falls further behind, toolgate refuses calls instead of letting
+  them through unrecorded. A killed process loses the rows still queued; `write-mode: SYNC` closes
+  that window at the cost of throughput.
+- **Shared sessions.** With several instances, Redis holds each session's labels and fingerprints
+  (never result text) and its lock. If Redis is unreachable, calls are refused; a failover that
+  loses a recent write can make a session forget its latest labels.
 
 ## Assumptions
 

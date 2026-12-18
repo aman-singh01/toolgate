@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.amansingh01.toolgate.audit.AuditDecision;
 import io.github.amansingh01.toolgate.audit.AuditEvent;
 import io.github.amansingh01.toolgate.audit.AuditEventRepository;
+import io.github.amansingh01.toolgate.audit.AuditService;
 import io.github.amansingh01.toolgate.mcp.JsonRpc;
 import io.github.amansingh01.toolgate.support.FakeMcpServer;
 import io.github.amansingh01.toolgate.support.McpTestClient;
@@ -69,7 +70,16 @@ class DecoySecretsIntegrationTest {
     int port;
 
     @Autowired
-    AuditEventRepository audit;
+    AuditEventRepository auditEvents;
+
+    @Autowired
+    AuditService auditService;
+
+    /** Decisions are stored in batches; wait for them before reading the table. */
+    AuditEventRepository audit() {
+        auditService.flush();
+        return auditEvents;
+    }
 
     @Autowired
     JdbcTemplate jdbc;
@@ -191,7 +201,7 @@ class DecoySecretsIntegrationTest {
         notification.putObject("params").put("data", decoy);
         assertThat(agent.post("payments", session, notification).status()).isEqualTo(400);
 
-        assertThat(audit.findAll().stream().filter(e -> e.getDecision() == AuditDecision.LEAK_BLOCKED)
+        assertThat(audit().findAll().stream().filter(e -> e.getDecision() == AuditDecision.LEAK_BLOCKED)
                 .filter(e -> e.getReason().contains("stripe-f")).count()).isEqualTo(2);
     }
 
@@ -306,7 +316,7 @@ class DecoySecretsIntegrationTest {
     }
 
     private AuditEvent latest(AuditDecision decision, String upstream, String tool) {
-        return audit.findAll().stream()
+        return audit().findAll().stream()
                 .filter(e -> e.getDecision() == decision && upstream.equals(e.getUpstream()) && tool.equals(e.getToolName()))
                 // Postgres doesn't promise insert order without ORDER BY, and the 40-session test's
                 // concurrent inserts can land after later rows, so pick the newest by id.

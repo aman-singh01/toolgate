@@ -10,6 +10,9 @@ spring:
     password: ${TOOLGATE_DB_PASSWORD:toolgate}
     hikari:
       maximum-pool-size: ${TOOLGATE_DB_POOL_SIZE:10}
+      data-source-properties:
+        # Lets the driver send a batch of audit rows as one multi-row INSERT.
+        reWriteBatchedInserts: true
   jpa:
     open-in-view: false
     hibernate:
@@ -40,6 +43,24 @@ toolgate:
   audit:
     store-arguments: true
     max-argument-chars: 4096
+    # BATCHED: queue audit rows and write them in batches on one background thread (fast).
+    #          A call is refused if the queue is full or the oldest row has waited longer than
+    #          max-lag, so the log can never fall far behind.
+    # SYNC: write each row before the call goes on, as in v0.1 (slower, nothing in flight).
+    write-mode: ${TOOLGATE_AUDIT_WRITE_MODE:BATCHED}
+    batch-size: 500
+    queue-capacity: 10000
+    max-lag: 2s
+    enqueue-timeout: 1s
+  sessions:
+    # MEMORY: each instance keeps its own sessions (one instance, or sticky routing by session).
+    # REDIS: instances share sessions through Redis, so any instance can take any call.
+    store: ${TOOLGATE_SESSION_STORE:MEMORY}
+    redis-url: ${TOOLGATE_REDIS_URL:redis://localhost:6379}
+    redis-key-prefix: "toolgate:"
+    # How long one call may hold a session's lock, and how long another call waits for it.
+    lock-lease: 10s
+    lock-wait: 5s
   admin:
     # No default on purpose: toolgate refuses to start without an admin key.
     api-key: ${TOOLGATE_ADMIN_KEY}

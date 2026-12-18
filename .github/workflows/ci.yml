@@ -49,3 +49,12 @@ jobs:
           LAB_LOAD_AGENTS: "1,8,32"
           LAB_LOAD_CALLS: "1000"
         run: scripts/attack-lab.sh
+      # Again with two toolgates behind one session store: the load test alternates between them.
+      - name: Run the attack lab against two instances sharing Redis
+        env:
+          COMPOSE_PROFILES: lab
+          LAB_INSTANCES: "2"
+          LAB_LATENCY_CALLS: "200"
+          LAB_LOAD_AGENTS: "1,8,32"
+          LAB_LOAD_CALLS: "1000"
+        run: scripts/attack-lab.sh

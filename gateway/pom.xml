@@ -7,7 +7,7 @@
     <parent>
         <groupId>io.github.aman-singh01</groupId>
         <artifactId>toolgate-parent</artifactId>
-        <version>0.1.0</version>
+        <version>0.2.0</version>
     </parent>
 
     <artifactId>toolgate-gateway</artifactId>
@@ -33,6 +33,12 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+        <dependency>
+            <!-- Plain Lettuce rather than spring-boot-starter-data-redis, so a gateway that keeps
+                 sessions in memory never tries to reach Redis or reports it as down. -->
+            <groupId>io.lettuce</groupId>
+            <artifactId>lettuce-core</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>

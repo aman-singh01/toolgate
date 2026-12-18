@@ -73,7 +73,7 @@ public class ApprovalAdminController {
     public ApprovalView approve(@PathVariable long id, @RequestBody(required = false) Decision decision,
                                 Principal who) {
         ApprovalRequest request = approvals.approve(id, who.getName(), note(decision));
-        audit.record(entry(request, AuditDecision.APPROVAL_GRANTED, "approval #" + id + " granted by "
+        audit.recordDurably(entry(request, AuditDecision.APPROVAL_GRANTED, "approval #" + id + " granted by "
                 + who.getName() + noteSuffix(request) + "; the agent's next identical call goes through once"));
         return ApprovalView.of(request);
     }
@@ -82,7 +82,7 @@ public class ApprovalAdminController {
     public ApprovalView deny(@PathVariable long id, @RequestBody(required = false) Decision decision,
                              Principal who) {
         ApprovalRequest request = approvals.deny(id, who.getName(), note(decision));
-        audit.record(entry(request, AuditDecision.APPROVAL_DENIED, "approval #" + id + " denied by "
+        audit.recordDurably(entry(request, AuditDecision.APPROVAL_DENIED, "approval #" + id + " denied by "
                 + who.getName() + noteSuffix(request) + "; the same call stays blocked"));
         return ApprovalView.of(request);
     }

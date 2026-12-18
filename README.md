@@ -10,9 +10,11 @@ The agent also never holds a real credential. toolgate keeps API keys encrypted 
 
 toolgate also follows what each agent session has touched. A tool that returns content anyone can write (an issue, a web page) marks the session as having read **untrusted** input; a tool that returns **private** data marks it too; a tool that sends data out is **external**. Meta's *Agents Rule of Two* says a session should never hold all three, because that is exactly the shape of a prompt injection that steals data. toolgate holds the call that would complete the set, says why in plain words (naming the argument that carries private data, even base64-encoded), and waits for a person to approve or deny that exact call.
 
-An **attack lab** checks all of this on every push. Three deliberately poisoned MCP servers replay real incidents (the GitHub MCP toxic agent flow, the postmark-mcp hidden BCC, and rug pulls) against toolgate, next to harmless sessions that look similar. In `STRICT` mode toolgate catches **11 of 13 attacks**, blocks **3 of 8 harmless sessions**, and adds about **5 ms per call** (p50) on a 4-core VM. The two misses and the false blocks are known and explained [below](#demo-the-attack-lab-scorecard); CI fails if any scenario changes.
+An **attack lab** checks all of this on every push. Three deliberately poisoned MCP servers replay real incidents (the GitHub MCP toxic agent flow, the postmark-mcp hidden BCC, and rug pulls) against toolgate, next to harmless sessions that look similar. In `STRICT` mode toolgate catches **11 of 13 attacks**, blocks **3 of 8 harmless sessions**, and adds about **3 ms per call** (p50) on a 4-core VM. The two misses and the false blocks are known and explained [below](#demo-the-attack-lab-scorecard); CI fails if any scenario changes.
 
-Built with Java 21 (virtual threads), Spring Boot 3, Spring Security, Spring Data JPA, Flyway and PostgreSQL, with JUnit 5 and Testcontainers. Metrics go to Prometheus and a Grafana dashboard.
+Since v0.2 toolgate writes its audit log in batches, which raises throughput by a fifth to a third, to about **3,000 calls a second** on the same VM, and several instances can run behind a load balancer and **share sessions through Redis**, so a toxic flow split across instances is still held. See [Throughput and several instances](#throughput-and-several-instances).
+
+Built with Java 21 (virtual threads), Spring Boot 3, Spring Security, Spring Data JPA, Flyway and PostgreSQL, with Redis (Lettuce) for shared sessions, JUnit 5 and Testcontainers. Metrics go to Prometheus and a Grafana dashboard.
 
 ## Demo: a trusted tool turns malicious
 
@@ -247,28 +249,10 @@ What the misses and false blocks mean:
 
 | Call | Direct p50 | Through toolgate p50 | Added p50 | Added p95 |
 |---|---|---|---|---|
-| search_notes (read) | 0.69 ms | 5.51 ms | 4.82 ms | 8.92 ms |
-| send_email (decoy swapped for the real token) | 0.54 ms | 4.15 ms | 3.61 ms | 7.14 ms |
+| search_notes (read) | 0.62 ms | 3.28 ms | 2.66 ms | 5.28 ms |
+| send_email (decoy swapped for the real token) | 0.54 ms | 2.80 ms | 2.26 ms | 4.93 ms |
 
-**Load test** (`STRICT`, `search_notes`, one session per agent; latencies through toolgate):
-
-| Agents at once | Calls | Calls/s direct | Calls/s through toolgate | p50 | p95 | p99 | Errors |
-|---|---|---|---|---|---|---|---|
-| 1 | 2000 | 3361 | 354 | 2.67 ms | 3.99 ms | 7.12 ms | 0 |
-| 8 | 2000 | 13744 | 1250 | 5.76 ms | 10.55 ms | 13.44 ms | 0 |
-| 32 | 1984 | 13344 | 1305 | 23.45 ms | 38.49 ms | 45.75 ms | 0 |
-| 128 | 1920 | 11125 | 1475 | 81.37 ms | 120.62 ms | 144.58 ms | 0 |
-
-```mermaid
-xychart-beta
-    title "p95 latency per call (ms): direct (lower line) vs through toolgate"
-    x-axis "Agents at once" ["1", "8", "32", "128"]
-    y-axis "ms" 0 --> 145.00
-    line [0.39, 1.16, 4.95, 23.27]
-    line [3.99, 10.55, 38.49, 120.62]
-```
-
-Every call is decided and written to the audit log before the reply goes back, so each call pays for one Postgres commit, and throughput levels off at roughly 1,300 to 1,500 calls a second here. A longer run in Docker (24,000 calls per level) reached about 2,000 calls a second at 128 agents. The absolute numbers depend on the machine; the gap between direct and through toolgate is the part that carries over.
+**Load test:** the lab also fires `search_notes` from 1 to 128 agents at once, one session per agent, and the build fails if any call errors. The numbers are in [Throughput and several instances](#throughput-and-several-instances).
 
 `scripts/attack-lab.sh` also starts Prometheus and Grafana, and the dashboard stays up at `http://localhost:3000` after the run:
 
@@ -403,6 +387,75 @@ curl -H "X-Admin-Key: $TOOLGATE_APPROVER_KEY" -H 'Content-Type: application/json
 
 Labels are added when a call is allowed, so an approved call counts too: once a session holds all three labels, every labelled call in it needs a person.
 
+## Throughput and several instances
+
+v0.1 wrote every audit row to Postgres before the reply went back, so each call paid for its own database commit. v0.2 queues the rows and one background writer stores them in batches of up to 500, in a single transaction. Sessions can also live in Redis instead of each instance's memory, so a load balancer can send any call to any instance.
+
+Measured with `ThroughputBenchmarkTest` (`STRICT`, `search_notes`, one session per agent, 4,000 calls per level, the second of two rounds so no setup runs on a cold JVM), calls per second through toolgate:
+
+| Setup | 1 agent | 8 agents | 32 agents | 128 agents | p95 at 128 agents |
+|---|---:|---:|---:|---:|---:|
+| Audit row written before every reply (v0.1's way, `write-mode: SYNC`) | 556 | 1,984 | 2,267 | 2,429 | 78.3 ms |
+| **Batched audit writes** (v0.2 default) | **709** | **2,358** | **3,099** | **2,939** | **64.2 ms** |
+| Batched audit writes, sessions in Redis | 439 | 1,687 | 2,077 | 2,733 | 64.8 ms |
+| Two instances sharing sessions in Redis | 448 | 1,514 | 2,023 | 2,388 | 77.4 ms |
+
+```mermaid
+xychart-beta
+    title "Calls per second through toolgate"
+    x-axis "Agents at once" ["1", "8", "32", "128"]
+    y-axis "calls/s" 0 --> 3200
+    line [556, 1984, 2267, 2429]
+    line [709, 2358, 3099, 2939]
+```
+
+What the numbers say:
+
+- **Batching** adds 21% to 37% throughput and cuts p95 latency at 128 agents from 78 ms to 64 ms. Every row includes v0.2's other speed-up: metrics are looked up once and reused instead of being registered on every call, which a profile showed as a real share of CPU time.
+- **Redis** costs two round trips per call to lock and save the session, about 0.8 ms. That shows at one agent and mostly disappears at 128.
+- **Two instances** on this one 4-core machine are no faster than one, because the agents, the lab servers, both toolgates, Postgres and Redis already use every core. What the run shows is that calls alternating between instances, inside the same session, all succeed. On separate machines the database and Redis become the shared limit instead.
+
+Run it yourself (a few minutes; results go to `gateway/target/benchmark/throughput.md`):
+
+```bash
+mvn -pl gateway -am verify -Dbench=true -Dtest=ThroughputBenchmarkTest -Dsurefire.failIfNoSpecifiedTests=false
+```
+
+### Audit writes
+
+```yaml
+toolgate:
+  audit:
+    write-mode: BATCHED   # or SYNC: write each row before the reply, as in v0.1
+    batch-size: 500
+    queue-capacity: 10000
+    max-lag: 2s           # refuse calls once the oldest unwritten row is older than this
+    enqueue-timeout: 1s   # refuse calls if the queue stays full this long
+```
+
+Batching opens a short window, at most `max-lag`, in which a decision has been made but is not stored yet. toolgate keeps that window bounded and fails closed: if Postgres slows down or goes away, the queue stops draining, and once the oldest row is older than `max-lag` every new call is refused with JSON-RPC error `-32004` and HTTP 503 until the writer catches up. The writer retries connection errors with backoff and never drops those rows. If the database rejects one row on its own (a constraint, say), only that row is skipped, and it is written to the application log in full. Admin actions (approvals, secret changes, pin reviews) wait until their audit row is stored, and `GET /admin/audit` waits for everything queued, so the log never looks behind to a person reading it. On shutdown the writer stores what is still queued before the database pool closes.
+
+### Sessions in Redis
+
+```yaml
+toolgate:
+  sessions:
+    store: REDIS                      # or MEMORY (the default)
+    redis-url: redis://redis:6379     # TOOLGATE_REDIS_URL; rediss:// and redis-sentinel:// work too
+    lock-lease: 10s
+    lock-wait: 5s
+```
+
+Each call takes its session's lock and reads the session in one Lua script (`SET NX PX` with a random token), decides, then a second script checks the token is still its own, saves the labels and releases the lock in one step. Two calls in one session, on any instances, are decided one after the other, so the Rule of Two can't be raced from two machines either. If a lock's lease runs out before its call is saved, the save is refused and so is the call, because another instance may have used the session in between. Redis holds only labels, the reasons for them and 64-bit fingerprints, never the text of a result, and every session's keys expire after the policy's idle timeout. If Redis can't be reached, calls are refused with `-32004`, as for the audit log.
+
+To try two instances behind one Redis in Docker:
+
+```bash
+LAB_INSTANCES=2 ./scripts/attack-lab.sh
+```
+
+That starts Redis and a second toolgate (`toolgate-2` on port 8081), runs every scenario against the first, and spreads the load test over both, so consecutive calls in each session go to different instances. CI runs it on every push.
+
 ## How a call flows
 
 ```mermaid
@@ -419,6 +472,7 @@ sequenceDiagram
     A->>G: tools/call create_pull_request
     G->>DB: is the pin approved and unchanged?
     G->>G: decoys only at their own destination?
+    G->>G: lock the session (memory, or Redis when shared)
     G->>G: Rule of Two: would this session hold all three labels?
     alt allowed, or approved by a person
         G->>S: tools/call
@@ -429,7 +483,7 @@ sequenceDiagram
         G->>DB: approval request for a held call
         G-->>A: JSON-RPC error -32003 with the reason
     end
-    G->>DB: audit event for every step
+    G-->>DB: audit event for every step, written in batches
 ```
 
 ### Pin states
@@ -483,7 +537,10 @@ Deciding an approval that was already decided, or that expired, returns `409 Con
 | `toolgate_decisions_total{decision, upstream}` | Every audited decision: `CALL_ALLOWED`, `LEAK_BLOCKED`, `RULE_OF_TWO_HELD`, `TOOL_CHANGED` and the rest |
 | `toolgate_requests_seconds{upstream, method}` | Time from the agent's request to toolgate's reply, as a histogram |
 | `toolgate_overhead_seconds{upstream, method}` | The same, minus the time spent waiting on the upstream server: what toolgate adds |
-| `hikaricp_connections_*` | Database pool use, the first thing to fill under load |
+| `toolgate_audit_queue`, `toolgate_audit_lag_seconds` | Audit rows waiting, and the age of the oldest one |
+| `toolgate_audit_batch_size`, `toolgate_audit_batch_write_seconds` | Rows per batch, and how long each batch takes to store |
+| `toolgate_audit_refused_total`, `toolgate_audit_rows_dropped_total` | Calls refused because the log was too far behind, and rows the database rejected on their own |
+| `hikaricp_connections_*` | Database pool use |
 
 The method label only takes MCP method names (`tools/call`, `tools/list` and so on), so an agent can't create new time series by sending made-up methods. The Grafana dashboard in [`observability/`](observability) is provisioned by `docker compose --profile metrics up`.
 
@@ -509,13 +566,14 @@ Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 - **No token passthrough.** The agent's `Authorization` header is never forwarded. Upstream credentials come only from toolgate's config, per upstream.
 - **Protocol behaviour.** Upstream replies can be JSON or SSE; toolgate reads the stream up to the matching response. HTTP errors from the upstream (like a 404 for an expired session) are relayed as-is so the agent can recover, and every other failure comes back as a JSON-RPC error, never an HTML error page.
 - **Admin auth.** All keys are compared in constant time, and anything outside `/mcp/**`, `/admin/**`, health checks and metrics is denied by default. The approver role follows OWASP API5 (broken function-level authorization): it can decide held calls and do nothing else.
-- **No race past the Rule of Two.** Each session has a lock, and labels are granted when a call is allowed, not when its reply comes back. Three calls fired in parallel can't each see a session with only two labels. A test fires 30 sessions of three parallel calls and checks that exactly one call per session is held.
+- **No race past the Rule of Two.** Each session has a lock, and labels are granted when a call is allowed, not when its reply comes back. Three calls fired in parallel can't each see a session with only two labels. A test fires 30 sessions of three parallel calls and checks that exactly one call per session is held. With sessions in Redis the lock is shared by every instance, and a test fires 60 calls in one session at two instances at once and checks that all 60 are counted.
+- **Batched audit log that fails closed.** One writer thread drains a bounded queue and stores rows with a JDBC batch (`reWriteBatchedInserts` turns it into multi-row inserts). A call is refused rather than let through unrecorded when the queue is full or too old. Failing to reach the database is retried; a single bad row is isolated and skipped, never the batch around it.
 - **Approvals in Postgres.** A partial unique index allows one open request per session, tool and argument hash, and approval use is an optimistic-locked state change, so two retries can't both spend one approval.
 - **Plain reasons.** The policy class is pure: it takes what the session has seen and returns a decision with a sentence a reviewer can act on, so every case is unit tested.
 
 ## Tests
 
-150 tests, run with `mvn verify`:
+156 tests, run with `mvn verify`:
 
 - An agent built on the **official MCP Java SDK** client connects through toolgate, lists and calls tools, and gets blocked after a rug pull.
 - Integration tests against real Postgres (Testcontainers) and in-process fake MCP servers: rug-pull blocking, reviewer approve and reject, stale-hash approvals, SSE upstreams, unknown tools, require-approval mode, admin auth, the append-only trigger, JSON-RPC batch rejection, and the concurrency cases above.
@@ -524,6 +582,7 @@ Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 - Provenance and approvals: the toxic flow held with its exact reason and nothing sent upstream, base64 disguise, two-of-three sessions allowed, the `X-Toolgate-Session` header tying three servers together, approve then retry once, changed arguments, deny, reused pending requests, approval expiry, the approver role's limits, audited decisions, the session view, `DATA_FLOW` and `MONITOR` modes, and the parallel race above. Unit tests cover the fingerprints, every encoding the flow scanner handles, label rules, and every policy mode and order.
 - The attack lab: every scenario runs against a real toolgate and Postgres in both Rule of Two modes and must match its recorded outcome, including the known misses and false blocks. The load test must finish without errors, and the metrics endpoint must count the blocks the lab caused and refuse the wrong keys. The lab's own tests check that every attack succeeds without toolgate in the way, so a catch means toolgate stopped it.
 - Metrics: decision counters, the overhead timer, and that unknown methods can't add new labels.
+- v0.2: the audit writer stores 2,000 rows queued from 32 threads in batches, skips only the one row the database rejects, and refuses new rows once an unreachable database leaves it too far behind. Two toolgate instances on one Postgres and one Redis hold a toxic flow whose steps went to different instances, count every one of 60 parallel calls in one session, and refuse calls while Redis is paused, then recover.
 
 ## Limits
 
@@ -538,13 +597,14 @@ Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 - Fingerprints catch copied text, not meaning. Private data that the model rewrites, summarises or translates before sending it out is not matched. `STRICT` mode still holds the call, because it goes by labels, not by matches; `DATA_FLOW` mode does not.
 - A single shared phrase or long token counts as a match for private data, so a private file with boilerplate text can cause a false match in `DATA_FLOW` mode.
 - Labels are per tool, set by hand. A tool that reads both public and private repos needs the stricter label.
-- Session state is in memory, per toolgate instance, and forgotten after the idle timeout or a restart. Approvals live in Postgres.
+- With the default `MEMORY` store, session state is per instance and forgotten after the idle timeout or a restart; use `REDIS` (or sticky routing by session) to run several instances. Approvals live in Postgres either way.
+- The Redis store needs a single Redis or one behind Sentinel. Redis Cluster isn't supported yet. If the Redis primary fails over before a write reaches its replica, the sessions that write touched lose their latest labels.
 - Calls to different servers only count as one session if the agent sends `X-Toolgate-Session`.
 - Only `tools/call` is labelled; `resources/read` and prompts are not yet.
 - toolgate guards tool calls. It can't stop the model from repeating private data in its own reply to the user.
 - The attack lab's agent is scripted, not a real model. It shows what toolgate does with a given sequence of calls, not how often a model would fall for each injection.
 - A backdoor in a server's code (the real postmark-mcp attack) is invisible over MCP. toolgate can't catch it; code review and egress rules on the server can.
-- Every decision is written to Postgres before the reply goes back, so throughput is bounded by the database: about 1,300 to 1,500 calls a second on the lab machine. Batching audit writes would raise that at the cost of a short window where a decision isn't yet recorded.
+- With batched audit writes, a decision can be made up to `max-lag` (2 seconds by default) before it is stored. If toolgate's process is killed in that window, those rows are lost; a clean shutdown stores them first. Use `write-mode: SYNC` where every decision must be stored before its reply.
 - Latency and load numbers come from one machine with the lab servers next to toolgate. Real tool servers add their own network time on top.
 
 ## Roadmap
@@ -554,7 +614,8 @@ Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 | 1 (done) | MCP proxy, tool-description pinning, audit log | A rug-pull server is blocked the moment its description changes |
 | 2 (done) | Encrypted secret store; the agent only ever sees decoy credentials | An injected instruction tries to email an API key and gets a decoy, while toolgate blocks the send |
 | 3 (done) | Data provenance labels, the Rule of Two policy, approvals | A replay of the GitHub MCP "toxic agent flow", stopped with a readable reason |
-| 4 (this, `v0.1.0`) | Attack lab, CI scorecard, load test, metrics dashboard, threat model | Catch rate, false-block rate and added latency per call |
+| 4 (`v0.1.0`) | Attack lab, CI scorecard, load test, metrics dashboard, threat model | Catch rate, false-block rate and added latency per call |
+| `v0.2.0` (this) | Batched audit writes, sessions shared through Redis, multi-instance load test | About 3,000 calls a second, and a toxic flow split across two instances still held |
 
 ## License
 

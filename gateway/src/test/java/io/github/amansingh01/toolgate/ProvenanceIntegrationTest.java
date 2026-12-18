@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.amansingh01.toolgate.audit.AuditDecision;
 import io.github.amansingh01.toolgate.audit.AuditEvent;
 import io.github.amansingh01.toolgate.audit.AuditEventRepository;
+import io.github.amansingh01.toolgate.audit.AuditService;
 import io.github.amansingh01.toolgate.mcp.JsonRpc;
 import io.github.amansingh01.toolgate.support.FakeMcpServer;
 import io.github.amansingh01.toolgate.support.McpTestClient;
@@ -95,7 +96,16 @@ class ProvenanceIntegrationTest {
     int port;
 
     @Autowired
-    AuditEventRepository audit;
+    AuditEventRepository auditEvents;
+
+    @Autowired
+    AuditService auditService;
+
+    /** Decisions are stored in batches; wait for them before reading the table. */
+    AuditEventRepository audit() {
+        auditService.flush();
+        return auditEvents;
+    }
 
     @Autowired
     ObjectMapper mapper;
@@ -365,7 +375,7 @@ class ProvenanceIntegrationTest {
     }
 
     private AuditEvent latest(AuditDecision decision, String tool) {
-        return audit.findAll().stream()
+        return audit().findAll().stream()
                 .filter(e -> e.getDecision() == decision && tool.equals(e.getToolName()))
                 .max((a, b) -> Long.compare(a.getId(), b.getId()))
                 .orElseThrow(() -> new AssertionError("no " + decision + " event for " + tool));

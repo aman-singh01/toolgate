@@ -1,6 +1,6 @@
 package io.github.amansingh01.toolgate.admin;
 
-import io.github.amansingh01.toolgate.provenance.SessionLedger;
+import io.github.amansingh01.toolgate.provenance.SessionStore;
 import io.github.amansingh01.toolgate.provenance.SessionState;
 import java.util.List;
 import java.util.Map;
@@ -18,20 +18,20 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/admin/sessions")
 public class SessionAdminController {
 
-    private final SessionLedger ledger;
+    private final SessionStore sessions;
 
-    public SessionAdminController(SessionLedger ledger) {
-        this.ledger = ledger;
+    public SessionAdminController(SessionStore sessions) {
+        this.sessions = sessions;
     }
 
     @GetMapping
     public List<SessionState.View> list() {
-        return ledger.views();
+        return sessions.views();
     }
 
     @GetMapping("/{id}")
     public SessionState.View get(@PathVariable String id) {
-        return ledger.view(id).orElseThrow(() -> new NoSuchElementException("no live session '" + id + "'"));
+        return sessions.view(id).orElseThrow(() -> new NoSuchElementException("no live session '" + id + "'"));
     }
 
     @ExceptionHandler(NoSuchElementException.class)

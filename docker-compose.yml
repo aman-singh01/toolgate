@@ -1,5 +1,7 @@
 # One command demo: docker compose up --build
 # Attack lab, Prometheus and Grafana: scripts/attack-lab.sh (uses the "lab" and "metrics" profiles)
+# Two toolgate instances sharing sessions through Redis: LAB_INSTANCES=2 scripts/attack-lab.sh
+#   (uses the "multi" profile and TOOLGATE_SESSION_STORE=REDIS)
 services:
   postgres:
     image: postgres:16-alpine
@@ -28,13 +30,13 @@ services:
     ports:
       - "127.0.0.1:9090:9090"
 
-  toolgate:
+  toolgate: &toolgate
     build:
       context: .
       args:
         MODULE: gateway
         JAR: toolgate
-    environment:
+    environment: &toolgate-env
       TOOLGATE_DB_URL: jdbc:postgresql://postgres:5432/toolgate
       TOOLGATE_DB_USER: toolgate
       TOOLGATE_DB_PASSWORD: toolgate
@@ -56,6 +58,9 @@ services:
       SPRING_PROFILES_ACTIVE: ${TOOLGATE_PROFILES:-default}
       TOOLGATE_LAB_URL: http://attack-lab:9191
       TOOLGATE_DB_POOL_SIZE: ${TOOLGATE_DB_POOL_SIZE:-10}
+      # MEMORY for one instance; REDIS when several instances share the load (see toolgate-2).
+      TOOLGATE_SESSION_STORE: ${TOOLGATE_SESSION_STORE:-MEMORY}
+      TOOLGATE_REDIS_URL: redis://redis:6379
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:
@@ -63,6 +68,32 @@ services:
         condition: service_healthy
       notes-server:
         condition: service_started
+
+  # Sessions shared between toolgate instances. Only fingerprints and labels are stored, never data.
+  redis:
+    profiles: [multi]
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # A second toolgate on the same database and Redis, as if behind a load balancer.
+  toolgate-2:
+    <<: *toolgate
+    profiles: [multi]
+    environment:
+      <<: *toolgate-env
+      TOOLGATE_SESSION_STORE: REDIS
+    ports:
+      - "127.0.0.1:8081:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
   # The attack lab: three deliberately poisoned MCP servers and a scripted agent in one process.
   # It attacks toolgate, prints the scorecard and exits non-zero if anything behaves unexpectedly.
@@ -83,6 +114,8 @@ services:
       LAB_LATENCY_CALLS: ${LAB_LATENCY_CALLS:-500}
       LAB_LOAD_AGENTS: ${LAB_LOAD_AGENTS:-1,8,32,128}
       LAB_LOAD_CALLS: ${LAB_LOAD_CALLS:-2000}
+      # Set by scripts/attack-lab.sh when LAB_INSTANCES=2.
+      TOOLGATE_LOAD_URLS: ${TOOLGATE_LOAD_URLS:-}
     depends_on:
       toolgate:
         condition: service_started

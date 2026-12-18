@@ -28,11 +28,13 @@ public record ToolgateProperties(
         @Valid @NotNull Audit audit,
         @Valid @NotNull Admin admin,
         @Valid @NotNull Secrets secrets,
-        @Valid Policy policy) {
+        @Valid Policy policy,
+        @Valid Sessions sessions) {
 
     public ToolgateProperties {
         upstreams = upstreams == null ? Map.of() : Map.copyOf(new LinkedHashMap<>(upstreams));
         policy = policy == null ? new Policy(null, null, null, null) : policy;
+        sessions = sessions == null ? new Sessions(null, null, null, null, null) : sessions;
     }
 
     /** One MCP server reachable through toolgate at {@code /mcp/{name}}. */
@@ -57,11 +59,58 @@ public record ToolgateProperties(
         REQUIRE_APPROVAL
     }
 
-    public record Audit(boolean storeArguments, int maxArgumentChars) {
+    /**
+     * The audit log. In {@code BATCHED} mode (the default) decisions go into a bounded in-memory
+     * queue and one writer thread stores them in batches, so a call no longer waits for its own
+     * database commit. The window where a decision is made but not yet stored is bounded twice:
+     * by {@code queueCapacity} rows and by {@code maxLag}. If the oldest unwritten decision is
+     * older than {@code maxLag}, or the queue stays full for {@code enqueueTimeout}, toolgate
+     * refuses new calls instead of letting them through unrecorded. {@code SYNC} writes every
+     * decision in its own transaction before the reply goes back, as v0.1 did.
+     */
+    public record Audit(boolean storeArguments, int maxArgumentChars, AuditWriteMode writeMode,
+                        int batchSize, int queueCapacity, Duration maxLag, Duration enqueueTimeout) {
 
         public Audit {
             maxArgumentChars = maxArgumentChars <= 0 ? 4096 : maxArgumentChars;
+            writeMode = writeMode == null ? AuditWriteMode.BATCHED : writeMode;
+            batchSize = batchSize <= 0 ? 500 : batchSize;
+            queueCapacity = queueCapacity <= 0 ? 10_000 : queueCapacity;
+            maxLag = maxLag == null ? Duration.ofSeconds(2) : maxLag;
+            enqueueTimeout = enqueueTimeout == null ? Duration.ofSeconds(1) : enqueueTimeout;
         }
+    }
+
+    public enum AuditWriteMode {
+        /** Queue decisions and store them in batches from one writer thread. */
+        BATCHED,
+        /** Store each decision in its own transaction before answering (v0.1 behaviour). */
+        SYNC
+    }
+
+    /**
+     * Where per-session provenance lives. {@code MEMORY} keeps it inside one toolgate process,
+     * which is enough for a single instance. {@code REDIS} keeps it in Redis, so several toolgate
+     * instances behind a load balancer see the same session no matter which one a call lands on.
+     * {@code lockLease} is how long one instance may hold a session while it decides a call;
+     * {@code lockWait} is how long a call waits for a session another call is holding before
+     * toolgate refuses it.
+     */
+    public record Sessions(SessionStoreType store, URI redisUrl, String redisKeyPrefix,
+                           Duration lockLease, Duration lockWait) {
+
+        public Sessions {
+            store = store == null ? SessionStoreType.MEMORY : store;
+            redisUrl = redisUrl == null ? URI.create("redis://localhost:6379") : redisUrl;
+            redisKeyPrefix = redisKeyPrefix == null || redisKeyPrefix.isBlank() ? "toolgate:" : redisKeyPrefix;
+            lockLease = lockLease == null ? Duration.ofSeconds(10) : lockLease;
+            lockWait = lockWait == null ? Duration.ofSeconds(5) : lockWait;
+        }
+    }
+
+    public enum SessionStoreType {
+        MEMORY,
+        REDIS
     }
 
     /**

@@ -13,6 +13,8 @@ public final class JsonRpc {
     public static final int UPSTREAM_ERROR = -32002;
     /** A call toolgate refused on purpose. */
     public static final int BLOCKED_BY_POLICY = -32003;
+    /** toolgate refused a call because it could not record or check it right now (fails closed). */
+    public static final int UNAVAILABLE = -32004;
 
     private JsonRpc() {
     }

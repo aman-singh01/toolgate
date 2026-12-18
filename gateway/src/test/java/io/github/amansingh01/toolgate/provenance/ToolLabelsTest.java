@@ -32,9 +32,9 @@ class ToolLabelsTest {
 
     private static ToolLabels labels(LabelRule... rules) {
         Policy policy = new Policy(PolicyMode.STRICT, null, null, List.of(rules));
-        ToolgateProperties properties = new ToolgateProperties(Map.of(), new Pinning(PinMode.TRUST_ON_FIRST_USE), new Audit(true, 4096),
+        ToolgateProperties properties = new ToolgateProperties(Map.of(), new Pinning(PinMode.TRUST_ON_FIRST_USE), new Audit(true, 4096, null, 0, 0, null, null),
                 new Admin("k", null, null),
-                new Secrets("bWFzdGVy", null), policy);
+                new Secrets("bWFzdGVy", null), policy, null);
         return new ToolLabels(properties);
     }
 }

@@ -10,6 +10,7 @@ import io.github.amansingh01.toolgate.provenance.RuleOfTwoPolicy.Verdict;
 import io.github.amansingh01.toolgate.text.CanonicalJson;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import org.springframework.stereotype.Service;
@@ -26,16 +27,16 @@ import org.springframework.stereotype.Service;
 public class ProvenanceService {
 
     private final ToolLabels toolLabels;
-    private final SessionLedger ledger;
+    private final SessionStore sessions;
     private final ApprovalService approvals;
     private final ToolgateProperties properties;
     private final ObjectMapper mapper;
     private final Clock clock;
 
-    public ProvenanceService(ToolLabels toolLabels, SessionLedger ledger, ApprovalService approvals,
+    public ProvenanceService(ToolLabels toolLabels, SessionStore sessions, ApprovalService approvals,
                              ToolgateProperties properties, ObjectMapper mapper, Clock clock) {
         this.toolLabels = toolLabels;
-        this.ledger = ledger;
+        this.sessions = sessions;
         this.approvals = approvals;
         this.properties = properties;
         this.mapper = mapper;
@@ -66,11 +67,10 @@ public class ProvenanceService {
         if (mode == PolicyMode.OFF) {
             return new Allowed(new Ticket(agentSession, 0, Set.of()), null, null);
         }
-        SessionState session = ledger.session(agentSession);
-        session.lock.lock();
-        try {
+        boolean outbound = labels.contains(DataLabel.EXTERNAL);
+        return sessions.locked(agentSession, outbound, session -> {
             int call = session.nextCall();
-            List<Flow> flows = labels.contains(DataLabel.EXTERNAL)
+            List<Flow> flows = outbound
                     ? FlowScanner.scan(arguments, session.sources()) : List.of();
             PolicyMode decideAs = mode == PolicyMode.MONITOR ? PolicyMode.STRICT : mode;
             Verdict verdict = RuleOfTwoPolicy.evaluate(decideAs, session.evidence(), labels, upstream, tool, flows);
@@ -103,9 +103,7 @@ public class ProvenanceService {
             String reason = verdict.reason() + " A person has to approve this exact call (approval #"
                     + pending.getId() + ").";
             return new Held(reason, "APPROVAL_REQUIRED", pending.getId());
-        } finally {
-            session.lock.unlock();
-        }
+        });
     }
 
     /** Fingerprints the result of an untrusted or private tool. */
@@ -123,21 +121,17 @@ public class ProvenanceService {
             return;
         }
         Instant now = clock.instant();
-        SessionState session = ledger.session(ticket.agentSession());
-        session.lock.lock();
-        try {
-            if (privateData) {
-                session.addSource(new DataSource(DataLabel.PRIVATE, upstream, tool, ticket.call(), now, prints));
-            }
-            if (untrusted) {
-                session.addSource(new DataSource(DataLabel.UNTRUSTED, upstream, tool, ticket.call(), now, prints));
-            }
-        } finally {
-            session.lock.unlock();
+        List<DataSource> found = new ArrayList<>(2);
+        if (privateData) {
+            found.add(new DataSource(DataLabel.PRIVATE, upstream, tool, ticket.call(), now, prints));
         }
+        if (untrusted) {
+            found.add(new DataSource(DataLabel.UNTRUSTED, upstream, tool, ticket.call(), now, prints));
+        }
+        sessions.addSources(ticket.agentSession(), found);
     }
 
-    private void grant(SessionState session, Set<DataLabel> labels, String upstream, String tool, int call) {
+    private void grant(SessionStore.LockedSession session, Set<DataLabel> labels, String upstream, String tool, int call) {
         Instant now = clock.instant();
         labels.forEach(label -> session.grant(new Evidence(label, upstream, tool, call, now)));
     }

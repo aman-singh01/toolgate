@@ -2,6 +2,8 @@ package io.github.amansingh01.toolgate.mcp;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.amansingh01.toolgate.audit.AuditUnavailableException;
+import io.github.amansingh01.toolgate.provenance.SessionStoreUnavailableException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -29,6 +31,18 @@ class McpExceptionHandler {
     ResponseEntity<JsonNode> unreadable(HttpMessageNotReadableException e) {
         return ResponseEntity.badRequest().contentType(MediaType.APPLICATION_JSON)
                 .body(JsonRpc.error(mapper, null, PARSE_ERROR, "Request body is not valid JSON", null));
+    }
+
+    /**
+     * toolgate could not record the decision or reach the shared session state in time, so it
+     * refused the call. 503 tells a load balancer to try another instance.
+     */
+    @ExceptionHandler({AuditUnavailableException.class, SessionStoreUnavailableException.class})
+    ResponseEntity<JsonNode> unavailable(RuntimeException e) {
+        log.warn("Refused an MCP message: {}", e.getMessage());
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).contentType(MediaType.APPLICATION_JSON)
+                .body(JsonRpc.error(mapper, null, JsonRpc.UNAVAILABLE,
+                        "toolgate refused this call because it could not record or check it safely right now", null));
     }
 
     @ExceptionHandler(Exception.class)

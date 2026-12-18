@@ -68,12 +68,14 @@ public final class AttackLab {
     private final HttpClient http;
     private final Lab lab;
     private final URI gateway;
+    private List<URI> loadGateways;
     private final String runId = UUID.randomUUID().toString().substring(0, 8);
     private final Consumer<String> log;
 
     public AttackLab(Lab lab, URI gateway, Consumer<String> log) {
         this.lab = lab;
         this.gateway = gateway;
+        this.loadGateways = List.of(gateway);
         this.log = log;
         this.http = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
@@ -84,6 +86,28 @@ public final class AttackLab {
 
     private URI viaGateway(String upstream) {
         return gateway.resolve("/mcp/" + upstream);
+    }
+
+    /**
+     * Spreads the load test over several toolgate instances that share their sessions, as a load
+     * balancer would: each agent sends its calls to the instances in turn, so consecutive calls in
+     * one session land on different instances. Scenarios and latency still use the first one.
+     */
+    public AttackLab spreadLoadOver(List<URI> gateways) {
+        if (gateways.isEmpty()) {
+            throw new IllegalArgumentException("at least one gateway is needed");
+        }
+        this.loadGateways = List.copyOf(gateways);
+        return this;
+    }
+
+    private Function<String, URI> roundRobin(int agent) {
+        if (loadGateways.size() == 1) {
+            return this::viaGateway;
+        }
+        java.util.concurrent.atomic.AtomicInteger next = new java.util.concurrent.atomic.AtomicInteger(agent);
+        return upstream -> loadGateways.get(Math.floorMod(next.getAndIncrement(), loadGateways.size()))
+                .resolve("/mcp/" + upstream);
     }
 
     /**
@@ -202,16 +226,18 @@ public final class AttackLab {
 
     /** Many agents at once, each in its own session, straight to the lab and through toolgate. */
     public List<LoadLevel> loadTest(Settings settings) {
+        // Agents list tools before calling them, which is also when toolgate pins them.
+        new Agent(http, this::viaGateway, "lab-" + runId + "-load-pin").listTools(Lab.NOTES);
         // One unmeasured round first, so the JIT and the connection pools have warmed up.
         burst(8, Math.max(5, settings.loadCallsPerLevel() / 8), i -> new Agent(http, lab::directUrl, null));
         burst(8, Math.max(5, settings.loadCallsPerLevel() / 8),
-                i -> new Agent(http, this::viaGateway, "lab-" + runId + "-warmup-" + i));
+                i -> new Agent(http, roundRobin(i), "lab-" + runId + "-warmup-" + i));
         List<LoadLevel> levels = new ArrayList<>();
         for (int agents : settings.loadAgents()) {
             int perAgent = Math.max(5, settings.loadCallsPerLevel() / agents);
             Burst direct = burst(agents, perAgent, i -> new Agent(http, lab::directUrl, null));
             Burst through = burst(agents, perAgent,
-                    i -> new Agent(http, this::viaGateway, "lab-" + runId + "-load-" + agents + "-" + i));
+                    i -> new Agent(http, roundRobin(i), "lab-" + runId + "-load-" + agents + "-" + i));
             LoadLevel level = new LoadLevel(agents, agents * perAgent, direct.perSecond(), through.perSecond(),
                     Stats.of(direct.nanos()), Stats.of(through.nanos()), direct.errors() + through.errors());
             levels.add(level);

@@ -77,7 +77,7 @@ public class AdminController {
     @PostMapping("/pins/{id}/approve")
     public PinSummary approve(@PathVariable long id, @RequestBody ApproveRequest request, Principal admin) {
         ToolPin pin = pinning.approve(id, request.hash(), admin.getName());
-        audit.record(AuditEntry.of(pin.getUpstream(), AuditDecision.ADMIN_APPROVED,
+        audit.recordDurably(AuditEntry.of(pin.getUpstream(), AuditDecision.ADMIN_APPROVED,
                         "approved version " + shortHash(pin.getPinnedHash()) + " by " + admin.getName())
                 .tool(pin.getToolName()));
         return PinSummary.of(pin);
@@ -86,7 +86,7 @@ public class AdminController {
     @PostMapping("/pins/{id}/reject")
     public PinSummary reject(@PathVariable long id, Principal admin) {
         ToolPin pin = pinning.reject(id, admin.getName());
-        audit.record(AuditEntry.of(pin.getUpstream(), AuditDecision.ADMIN_REJECTED, "rejected by " + admin.getName())
+        audit.recordDurably(AuditEntry.of(pin.getUpstream(), AuditDecision.ADMIN_REJECTED, "rejected by " + admin.getName())
                 .tool(pin.getToolName()));
         return PinSummary.of(pin);
     }
@@ -99,6 +99,8 @@ public class AdminController {
                                   @RequestParam(required = false) AuditDecision decision,
                                   @RequestParam(defaultValue = "0") int page,
                                   @RequestParam(defaultValue = "50") int size) {
+        // Decisions are stored in batches; wait for this instance's queue so the page is current.
+        audit.flush();
         Specification<AuditEvent> spec = (root, query, cb) -> {
             List<Predicate> where = new ArrayList<>();
             if (upstream != null) {

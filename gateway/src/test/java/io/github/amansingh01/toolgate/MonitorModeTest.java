@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.amansingh01.toolgate.audit.AuditDecision;
 import io.github.amansingh01.toolgate.audit.AuditEventRepository;
+import io.github.amansingh01.toolgate.audit.AuditService;
 import io.github.amansingh01.toolgate.support.FakeMcpServer;
 import io.github.amansingh01.toolgate.support.McpTestClient;
 import io.github.amansingh01.toolgate.support.McpTestClient.Reply;
@@ -50,7 +51,16 @@ class MonitorModeTest {
     int port;
 
     @Autowired
-    AuditEventRepository audit;
+    AuditEventRepository auditEvents;
+
+    @Autowired
+    AuditService auditService;
+
+    /** Decisions are stored in batches; wait for them before reading the table. */
+    AuditEventRepository audit() {
+        auditService.flush();
+        return auditEvents;
+    }
 
     @Test
     void letsTheCallThroughAndLogsWhatWouldHaveBeenHeld() {
@@ -63,7 +73,7 @@ class MonitorModeTest {
 
         assertThat(reply.error().isMissingNode()).isTrue();
         assertThat(GITHUB.callsTo("create_pull_request")).isEqualTo(1);
-        assertThat(audit.findAll()).anySatisfy(e -> {
+        assertThat(audit().findAll()).anySatisfy(e -> {
             assertThat(e.getDecision()).isEqualTo(AuditDecision.RULE_OF_TWO_WOULD_HOLD);
             assertThat(e.getReason()).startsWith("monitor mode, let through: this session already read untrusted content");
         });

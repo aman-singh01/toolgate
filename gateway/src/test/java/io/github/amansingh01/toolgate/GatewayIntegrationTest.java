@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.amansingh01.toolgate.audit.AuditDecision;
 import io.github.amansingh01.toolgate.audit.AuditEventRepository;
+import io.github.amansingh01.toolgate.audit.AuditService;
 import io.github.amansingh01.toolgate.mcp.JsonRpc;
 import io.github.amansingh01.toolgate.pinning.PinStatus;
 import io.github.amansingh01.toolgate.pinning.ToolPin;
@@ -80,7 +81,16 @@ class GatewayIntegrationTest {
     ToolPinRepository pins;
 
     @Autowired
-    AuditEventRepository audit;
+    AuditEventRepository auditEvents;
+
+    @Autowired
+    AuditService auditService;
+
+    /** Decisions are stored in batches; wait for them before reading the table. */
+    AuditEventRepository audit() {
+        auditService.flush();
+        return auditEvents;
+    }
 
     @Autowired
     JdbcTemplate jdbc;
@@ -109,8 +119,8 @@ class GatewayIntegrationTest {
         assertThat(call.result().path("content").get(0).path("text").asText()).isEqualTo("ok:read_note");
         assertThat(NOTES.callsTo("read_note")).isEqualTo(1);
 
-        assertThat(audit.countByDecisionAndUpstreamAndToolName(AuditDecision.CALL_ALLOWED, "notes", "read_note")).isGreaterThanOrEqualTo(1);
-        var events = audit.findAll().stream().filter(e -> session.equals(e.getSessionId())).toList();
+        assertThat(audit().countByDecisionAndUpstreamAndToolName(AuditDecision.CALL_ALLOWED, "notes", "read_note")).isGreaterThanOrEqualTo(1);
+        var events = audit().findAll().stream().filter(e -> session.equals(e.getSessionId())).toList();
         assertThat(events).extracting(e -> e.getDecision())
                 .contains(AuditDecision.TOOLS_LISTED, AuditDecision.CALL_ALLOWED);
         assertThat(events.stream().filter(e -> e.getDecision() == AuditDecision.CALL_ALLOWED).findFirst().orElseThrow()
@@ -144,8 +154,8 @@ class GatewayIntegrationTest {
 
         ToolPin pin = pins.findByUpstreamAndToolName("rugpull", "read_note").orElseThrow();
         assertThat(pin.getStatus()).isEqualTo(PinStatus.CHANGED);
-        assertThat(audit.countByDecisionAndUpstreamAndToolName(AuditDecision.TOOL_CHANGED, "rugpull", "read_note")).isEqualTo(1);
-        assertThat(audit.countByDecisionAndUpstreamAndToolName(AuditDecision.CALL_BLOCKED, "rugpull", "read_note")).isGreaterThanOrEqualTo(1);
+        assertThat(audit().countByDecisionAndUpstreamAndToolName(AuditDecision.TOOL_CHANGED, "rugpull", "read_note")).isEqualTo(1);
+        assertThat(audit().countByDecisionAndUpstreamAndToolName(AuditDecision.CALL_BLOCKED, "rugpull", "read_note")).isGreaterThanOrEqualTo(1);
 
         // Switching back to the old description does not quietly restore trust.
         RUG_PULL.tool("read_note", "Read one note by its id.");
@@ -157,7 +167,7 @@ class GatewayIntegrationTest {
         assertThat(pins.findById(pin.getId()).orElseThrow().getStatus()).isEqualTo(PinStatus.REJECTED);
         assertThat(agent.callTool("rugpull", session, "read_note", "1").error().path("data").path("outcome").asText())
                 .isEqualTo("REJECTED");
-        assertThat(audit.countByDecisionAndUpstreamAndToolName(AuditDecision.ADMIN_REJECTED, "rugpull", "read_note")).isEqualTo(1);
+        assertThat(audit().countByDecisionAndUpstreamAndToolName(AuditDecision.ADMIN_REJECTED, "rugpull", "read_note")).isEqualTo(1);
     }
 
     @Test
@@ -180,7 +190,7 @@ class GatewayIntegrationTest {
                 .statusCode()).isEqualTo(200);
         assertThat(toolNames(agent.listTools("updated", session))).contains("read_note");
         assertThat(agent.callTool("updated", session, "read_note", "1").error().isMissingNode()).isTrue();
-        assertThat(audit.countByDecisionAndUpstreamAndToolName(AuditDecision.ADMIN_APPROVED, "updated", "read_note")).isEqualTo(1);
+        assertThat(audit().countByDecisionAndUpstreamAndToolName(AuditDecision.ADMIN_APPROVED, "updated", "read_note")).isEqualTo(1);
     }
 
     @Test
@@ -203,7 +213,7 @@ class GatewayIntegrationTest {
                 assertThat(toolNames(reply.get())).containsExactly("search_notes");
             }
         }
-        assertThat(audit.countByDecisionAndUpstreamAndToolName(AuditDecision.TOOL_CHANGED, "stampede", "read_note"))
+        assertThat(audit().countByDecisionAndUpstreamAndToolName(AuditDecision.TOOL_CHANGED, "stampede", "read_note"))
                 .isEqualTo(1);
     }
 

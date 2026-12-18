@@ -26,7 +26,9 @@ import java.util.concurrent.CountDownLatch;
  *
  * Settings come from the environment: {@code TOOLGATE_URL}, {@code TOOLGATE_ADMIN_KEY},
  * {@code LAB_BIND}, {@code LAB_PORT}, {@code LAB_RULE_OF_TWO} (the mode toolgate runs in),
- * {@code LAB_OUT}, {@code LAB_LATENCY_CALLS}, {@code LAB_LOAD_AGENTS} and {@code LAB_LOAD_CALLS}.
+ * {@code LAB_OUT}, {@code LAB_LATENCY_CALLS}, {@code LAB_LOAD_AGENTS}, {@code LAB_LOAD_CALLS} and
+ * {@code TOOLGATE_LOAD_URLS} (optional, comma-separated: spread the load test over several toolgate
+ * instances that share sessions through Redis).
  */
 public final class AttackLabMain {
 
@@ -64,6 +66,16 @@ public final class AttackLabMain {
 
         waitForHealth(gateway);
         AttackLab attackLab = new AttackLab(lab, gateway, System.out::println);
+        String loadUrls = env.getOrDefault("TOOLGATE_LOAD_URLS", "");
+        if (!loadUrls.isBlank()) {
+            List<URI> gateways = Arrays.stream(loadUrls.split(",")).map(String::trim).filter(u -> !u.isEmpty())
+                    .map(URI::create).toList();
+            for (URI each : gateways) {
+                waitForHealth(each);
+            }
+            attackLab.spreadLoadOver(gateways);
+            System.out.println("Load test spread over " + gateways);
+        }
         attackLab.storeSecret(adminKey);
         Run run = attackLab.runAll(modeName, mode, settings);
         Scorecard scorecard = new Scorecard(List.of(run));
