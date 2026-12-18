@@ -37,6 +37,12 @@ jobs:
           cp attack-lab/target/attack-lab-exec.jar "toolgate-attack-lab-${GITHUB_REF_NAME}.jar"
           cp demo-server/target/notes-server.jar "toolgate-demo-servers-${GITHUB_REF_NAME}.jar"
           cp gateway/target/attack-lab/scorecard.json "attack-lab-scorecard-${GITHUB_REF_NAME}.json"
-          gh release create "$GITHUB_REF_NAME" --title "toolgate ${GITHUB_REF_NAME}" --notes-file notes.md \
-            "toolgate-${GITHUB_REF_NAME}.jar" "toolgate-attack-lab-${GITHUB_REF_NAME}.jar" \
-            "toolgate-demo-servers-${GITHUB_REF_NAME}.jar" "attack-lab-scorecard-${GITHUB_REF_NAME}.json"
+          assets=("toolgate-${GITHUB_REF_NAME}.jar" "toolgate-attack-lab-${GITHUB_REF_NAME}.jar"
+                  "toolgate-demo-servers-${GITHUB_REF_NAME}.jar" "attack-lab-scorecard-${GITHUB_REF_NAME}.json")
+          # A release drafted on GitHub creates the tag too; then add the files and notes to it.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
+            gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" --title "toolgate ${GITHUB_REF_NAME}" --notes-file notes.md "${assets[@]}"
+          fi
