@@ -10,6 +10,10 @@ import io.github.amansingh01.toolgate.audit.AuditService;
 import io.github.amansingh01.toolgate.config.ToolgateProperties.Upstream;
 import io.github.amansingh01.toolgate.pinning.PinningService;
 import io.github.amansingh01.toolgate.pinning.ToolCheck;
+import io.github.amansingh01.toolgate.provenance.ProvenanceService;
+import io.github.amansingh01.toolgate.provenance.ProvenanceService.Allowed;
+import io.github.amansingh01.toolgate.provenance.ProvenanceService.Gate;
+import io.github.amansingh01.toolgate.provenance.ProvenanceService.Held;
 import io.github.amansingh01.toolgate.secrets.SecretVault;
 import io.github.amansingh01.toolgate.secrets.SecretVault.Leak;
 import io.github.amansingh01.toolgate.secrets.SecretVault.Outbound;
@@ -24,7 +28,8 @@ import org.springframework.stereotype.Service;
  * The request pipeline. Every MCP message from the agent passes through here on its way to the
  * upstream server: tool listings and tool calls are checked against the pins, outbound messages
  * are checked for decoy credentials (swapped for the real key only at their own destination,
- * blocked everywhere else), and replies have real credentials replaced with decoys.
+ * blocked everywhere else), tool calls are checked against the Rule of Two using what the session
+ * has read so far, and replies have real credentials replaced with decoys.
  */
 @Service
 public class McpGatewayService {
@@ -33,10 +38,12 @@ public class McpGatewayService {
     private final PinningService pinning;
     private final AuditService audit;
     private final SecretVault vault;
+    private final ProvenanceService provenance;
     private final ObjectMapper mapper;
 
     public McpGatewayService(UpstreamClient upstreamClient, PinningService pinning, AuditService audit,
-                             SecretVault vault, ObjectMapper mapper) {
+                             SecretVault vault, ProvenanceService provenance, ObjectMapper mapper) {
+        this.provenance = provenance;
         this.upstreamClient = upstreamClient;
         this.pinning = pinning;
         this.audit = audit;
@@ -45,7 +52,7 @@ public class McpGatewayService {
     }
 
     public GatewayResult handle(String upstreamName, Upstream upstream, JsonNode message,
-                                String sessionId, String protocolVersion) {
+                                String sessionId, String protocolVersion, String agentSession) {
         if (message.isArray()) {
             return new GatewayResult(400, null, JsonRpc.error(mapper, null, JsonRpc.INVALID_REQUEST,
                     "JSON-RPC batches are not supported by MCP since protocol version 2025-06-18", null));
@@ -60,11 +67,11 @@ public class McpGatewayService {
             Outbound check = vault.inspectMessage(upstreamName, kind, message);
             if (check.blocked()) {
                 recordLeak(AuditEntry.of(upstreamName, AuditDecision.LEAK_BLOCKED, "")
-                        .session(sessionId).rpc(kind, JsonRpc.idText(message)), check);
+                        .session(sessionId).agent(agentSession).rpc(kind, JsonRpc.idText(message)), check);
                 return new GatewayResult(400, sessionId, JsonRpc.error(mapper, null, JsonRpc.BLOCKED_BY_POLICY,
                         LEAK_MESSAGE, null));
             }
-            return forwardWithoutReply(upstreamName, upstream, message, sessionId, protocolVersion);
+            return forwardWithoutReply(upstreamName, upstream, message, sessionId, protocolVersion, agentSession);
         }
 
         String method = JsonRpc.method(message);
@@ -72,17 +79,17 @@ public class McpGatewayService {
             Outbound check = vault.inspectOutbound(upstreamName, method, null, message.get("params"));
             if (check.blocked()) {
                 recordLeak(AuditEntry.of(upstreamName, AuditDecision.LEAK_BLOCKED, "")
-                        .session(sessionId).rpc(method, JsonRpc.idText(message)), check);
+                        .session(sessionId).agent(agentSession).rpc(method, JsonRpc.idText(message)), check);
                 return new GatewayResult(200, sessionId, JsonRpc.error(mapper, message.get("id"),
                         JsonRpc.BLOCKED_BY_POLICY, LEAK_MESSAGE, blockData(null, "CREDENTIAL_LEAK", null)));
             }
         }
         GatewayResult result = switch (method) {
-            case "tools/call" -> callTool(upstreamName, upstream, message, sessionId, protocolVersion);
-            case "tools/list" -> listTools(upstreamName, upstream, message, sessionId, protocolVersion);
-            default -> forward(upstreamName, upstream, message, sessionId, protocolVersion);
+            case "tools/call" -> callTool(upstreamName, upstream, message, sessionId, protocolVersion, agentSession);
+            case "tools/list" -> listTools(upstreamName, upstream, message, sessionId, protocolVersion, agentSession);
+            default -> forward(upstreamName, upstream, message, sessionId, protocolVersion, agentSession);
         };
-        return scrubReply(upstreamName, message, result);
+        return scrubReply(upstreamName, message, result, agentSession);
     }
 
     /** What the agent is told. It does not say "decoy": the agent may be reading for an attacker. */
@@ -90,7 +97,8 @@ public class McpGatewayService {
             "toolgate blocked this call: it carries a protected credential outside the place it may be used";
 
     /** Replaces real secrets in a reply with their decoys, and records that it happened. */
-    private GatewayResult scrubReply(String upstreamName, JsonNode request, GatewayResult result) {
+    private GatewayResult scrubReply(String upstreamName, JsonNode request, GatewayResult result,
+                                     String agentSession) {
         if (result.body() == null) {
             return result;
         }
@@ -103,7 +111,7 @@ public class McpGatewayService {
         audit.record(AuditEntry.of(upstreamName, AuditDecision.SECRET_REDACTED,
                         "reply contained the real value of " + quoted(scrubbed.redacted())
                                 + "; replaced with the decoy before the agent saw it")
-                .session(result.sessionId()).rpc(JsonRpc.method(request), JsonRpc.idText(request)).tool(tool));
+                .session(result.sessionId()).agent(agentSession).rpc(JsonRpc.method(request), JsonRpc.idText(request)).tool(tool));
         return new GatewayResult(result.status(), result.sessionId(), scrubbed.body());
     }
 
@@ -137,11 +145,11 @@ public class McpGatewayService {
     }
 
     private GatewayResult callTool(String upstreamName, Upstream upstream, JsonNode message,
-                                   String sessionId, String protocolVersion) {
+                                   String sessionId, String protocolVersion, String agentSession) {
         String toolName = message.path("params").path("name").asText(null);
         JsonNode arguments = message.path("params").get("arguments");
         AuditEntry base = AuditEntry.of(upstreamName, AuditDecision.CALL_ALLOWED, "")
-                .session(sessionId).rpc("tools/call", JsonRpc.idText(message)).tool(toolName).arguments(arguments);
+                .session(sessionId).agent(agentSession).rpc("tools/call", JsonRpc.idText(message)).tool(toolName).arguments(arguments);
 
         if (toolName == null || toolName.isBlank()) {
             return new GatewayResult(200, sessionId, JsonRpc.error(mapper, message.get("id"),
@@ -166,6 +174,22 @@ public class McpGatewayService {
             return new GatewayResult(200, sessionId, JsonRpc.error(mapper, message.get("id"),
                     JsonRpc.BLOCKED_BY_POLICY, LEAK_MESSAGE, blockData(toolName, "CREDENTIAL_LEAK", null)));
         }
+
+        // Provenance: hold the call for a person if it would complete the Rule of Two.
+        Gate gate = provenance.beforeCall(agentSession, upstreamName, toolName, arguments);
+        if (gate instanceof Held held) {
+            audit.record(withDecision(base, AuditDecision.RULE_OF_TWO_HELD, held.reason()));
+            ObjectNode data = blockData(toolName, held.outcome(), held.reason());
+            data.put("approvalId", held.approvalId());
+            return new GatewayResult(200, sessionId, JsonRpc.error(mapper, message.get("id"),
+                    JsonRpc.BLOCKED_BY_POLICY, "toolgate blocked this call: " + held.reason(), data));
+        }
+        Allowed allowed = (Allowed) gate;
+        if (allowed.wouldHold() != null) {
+            audit.record(withDecision(base, AuditDecision.RULE_OF_TWO_WOULD_HOLD,
+                    "monitor mode, let through: " + allowed.wouldHold()));
+        }
+
         JsonNode outgoing = message;
         if (!secrets.swapped().isEmpty()) {
             ObjectNode copy = message.deepCopy();
@@ -191,15 +215,19 @@ public class McpGatewayService {
         if (!secrets.swapped().isEmpty()) {
             reason += "; swapped in the real value of " + quoted(secrets.swapped());
         }
+        if (allowed.note() != null) {
+            reason += "; " + allowed.note();
+        }
+        provenance.afterResult(allowed.ticket(), upstreamName, toolName, reply.get().path("result"));
         audit.record(withDecision(base, AuditDecision.CALL_ALLOWED, reason)
                 .upstreamStatus(response.status()).durationMs(elapsed));
         return new GatewayResult(response.status(), sessionOf(response, sessionId), reply.get());
     }
 
     private GatewayResult listTools(String upstreamName, Upstream upstream, JsonNode message,
-                                    String sessionId, String protocolVersion) {
+                                    String sessionId, String protocolVersion, String agentSession) {
         AuditEntry base = AuditEntry.of(upstreamName, AuditDecision.TOOLS_LISTED, "")
-                .session(sessionId).rpc("tools/list", JsonRpc.idText(message));
+                .session(sessionId).agent(agentSession).rpc("tools/list", JsonRpc.idText(message));
         long started = System.nanoTime();
         UpstreamResponse response;
         try {
@@ -254,9 +282,9 @@ public class McpGatewayService {
     }
 
     private GatewayResult forward(String upstreamName, Upstream upstream, JsonNode message,
-                                  String sessionId, String protocolVersion) {
+                                  String sessionId, String protocolVersion, String agentSession) {
         AuditEntry base = AuditEntry.of(upstreamName, AuditDecision.FORWARDED, "relayed " + JsonRpc.method(message))
-                .session(sessionId).rpc(JsonRpc.method(message), JsonRpc.idText(message));
+                .session(sessionId).agent(agentSession).rpc(JsonRpc.method(message), JsonRpc.idText(message));
         long started = System.nanoTime();
         UpstreamResponse response;
         try {
@@ -275,10 +303,10 @@ public class McpGatewayService {
     }
 
     private GatewayResult forwardWithoutReply(String upstreamName, Upstream upstream, JsonNode message,
-                                              String sessionId, String protocolVersion) {
+                                              String sessionId, String protocolVersion, String agentSession) {
         String kind = message.has("method") ? JsonRpc.method(message) : "response";
         AuditEntry base = AuditEntry.of(upstreamName, AuditDecision.FORWARDED, "relayed " + kind)
-                .session(sessionId).rpc(kind, JsonRpc.idText(message));
+                .session(sessionId).agent(agentSession).rpc(kind, JsonRpc.idText(message));
         try {
             UpstreamResponse response = upstreamClient.post(upstream, message, sessionId, protocolVersion);
             audit.record(base.upstreamStatus(response.status()));
@@ -314,8 +342,7 @@ public class McpGatewayService {
     }
 
     private static AuditEntry withDecision(AuditEntry base, AuditDecision decision, String reason) {
-        return new AuditEntry(base.upstream(), base.sessionId(), base.method(), base.rpcId(), base.toolName(),
-                decision, reason, base.arguments(), base.upstreamStatus(), base.durationMs());
+        return base.withDecision(decision, reason);
     }
 
     private static String sessionOf(UpstreamResponse response, String fallback) {

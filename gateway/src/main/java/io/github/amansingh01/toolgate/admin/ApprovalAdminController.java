@@ -1,0 +1,125 @@
+package io.github.amansingh01.toolgate.admin;
+
+import io.github.amansingh01.toolgate.approval.ApprovalConflictException;
+import io.github.amansingh01.toolgate.approval.ApprovalRequest;
+import io.github.amansingh01.toolgate.approval.ApprovalService;
+import io.github.amansingh01.toolgate.approval.ApprovalStatus;
+import io.github.amansingh01.toolgate.audit.AuditDecision;
+import io.github.amansingh01.toolgate.audit.AuditEntry;
+import io.github.amansingh01.toolgate.audit.AuditService;
+import java.security.Principal;
+import java.time.Instant;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.NoSuchElementException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * Lets a person decide calls that the Rule of Two held. Open to the admin key and the approver
+ * key. An approval covers one retry of the exact same call (same session, tool and arguments).
+ */
+@RestController
+@RequestMapping("/admin/approvals")
+public class ApprovalAdminController {
+
+    private final ApprovalService approvals;
+    private final AuditService audit;
+
+    public ApprovalAdminController(ApprovalService approvals, AuditService audit) {
+        this.approvals = approvals;
+        this.audit = audit;
+    }
+
+    public record Decision(String note) {
+    }
+
+    public record ApprovalView(long id, String session, String upstream, String tool, String reason,
+                               String arguments, String argumentsHash, ApprovalStatus status,
+                               Instant requestedAt, Instant expiresAt, Instant decidedAt, String decidedBy,
+                               String note, Instant usedAt) {
+
+        static ApprovalView of(ApprovalRequest r) {
+            return new ApprovalView(r.getId(), r.getAgentSession(), r.getUpstream(), r.getToolName(), r.getReason(),
+                    r.getArguments(), r.getArgumentsHash(), r.getStatus(), r.getRequestedAt(), r.getExpiresAt(),
+                    r.getDecidedAt(), r.getDecidedBy(), r.getNote(), r.getUsedAt());
+        }
+    }
+
+    @GetMapping
+    public List<ApprovalView> list(@RequestParam(required = false) String status,
+                                   @RequestParam(required = false) String session) {
+        ApprovalStatus wanted = status == null || status.isBlank() ? null : parse(status);
+        String forSession = session == null || session.isBlank() ? null : session;
+        return approvals.list(wanted, forSession).stream().map(ApprovalView::of).toList();
+    }
+
+    @GetMapping("/{id}")
+    public ApprovalView get(@PathVariable long id) {
+        return approvals.get(id).map(ApprovalView::of)
+                .orElseThrow(() -> new NoSuchElementException("no approval request " + id));
+    }
+
+    @PostMapping("/{id}/approve")
+    public ApprovalView approve(@PathVariable long id, @RequestBody(required = false) Decision decision,
+                                Principal who) {
+        ApprovalRequest request = approvals.approve(id, who.getName(), note(decision));
+        audit.record(entry(request, AuditDecision.APPROVAL_GRANTED, "approval #" + id + " granted by "
+                + who.getName() + noteSuffix(request) + "; the agent's next identical call goes through once"));
+        return ApprovalView.of(request);
+    }
+
+    @PostMapping("/{id}/deny")
+    public ApprovalView deny(@PathVariable long id, @RequestBody(required = false) Decision decision,
+                             Principal who) {
+        ApprovalRequest request = approvals.deny(id, who.getName(), note(decision));
+        audit.record(entry(request, AuditDecision.APPROVAL_DENIED, "approval #" + id + " denied by "
+                + who.getName() + noteSuffix(request) + "; the same call stays blocked"));
+        return ApprovalView.of(request);
+    }
+
+    private static AuditEntry entry(ApprovalRequest request, AuditDecision decision, String reason) {
+        return AuditEntry.of(request.getUpstream(), decision, reason)
+                .agent(request.getAgentSession()).tool(request.getToolName());
+    }
+
+    private static String note(Decision decision) {
+        return decision == null ? null : decision.note();
+    }
+
+    private static String noteSuffix(ApprovalRequest request) {
+        return request.getNote() == null ? "" : " (\"" + request.getNote() + "\")";
+    }
+
+    private static ApprovalStatus parse(String status) {
+        try {
+            return ApprovalStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("status must be one of " + List.of(ApprovalStatus.values()));
+        }
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    ResponseEntity<Map<String, String>> badRequest(IllegalArgumentException e) {
+        return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+    }
+
+    @ExceptionHandler(NoSuchElementException.class)
+    ResponseEntity<Map<String, String>> notFound(NoSuchElementException e) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", e.getMessage()));
+    }
+
+    @ExceptionHandler(ApprovalConflictException.class)
+    ResponseEntity<Map<String, String>> conflict(ApprovalConflictException e) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", e.getMessage()));
+    }
+}

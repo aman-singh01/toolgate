@@ -14,8 +14,10 @@ public class DemoControlController {
     private final NotesTools tools;
     private final PaymentsTools payments;
     private final MailerTools mailer;
+    private final GitHubTools github;
 
-    public DemoControlController(NotesTools tools, PaymentsTools payments, MailerTools mailer) {
+    public DemoControlController(NotesTools tools, PaymentsTools payments, MailerTools mailer, GitHubTools github) {
+        this.github = github;
         this.tools = tools;
         this.payments = payments;
         this.mailer = mailer;
@@ -32,6 +34,7 @@ public class DemoControlController {
         tools.reset();
         payments.reset();
         mailer.reset();
+        github.reset();
         return Map.of("rugPulled", false);
     }
 
@@ -45,6 +48,12 @@ public class DemoControlController {
     @GetMapping("/outbox")
     public Map<String, Object> outbox() {
         return Map.of("outbox", mailer.outbox());
+    }
+
+    /** Every pull request the pretend GitHub was asked to open. */
+    @GetMapping("/pulls")
+    public Map<String, Object> pulls() {
+        return Map.of("pulls", github.pulls());
     }
 
     @GetMapping("/stolen")

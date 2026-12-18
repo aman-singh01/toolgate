@@ -34,7 +34,7 @@ public class AuditService {
     public AuditEvent record(AuditEntry entry) {
         AuditEvent event = new AuditEvent(clock.instant(), entry.sessionId(), entry.upstream(), entry.method(),
                 entry.rpcId(), entry.toolName(), entry.decision(), entry.reason(), arguments(entry),
-                entry.upstreamStatus(), entry.durationMs());
+                entry.upstreamStatus(), entry.durationMs(), entry.agentSession());
         AuditEvent saved = events.save(event);
         log.info("audit upstream={} session={} method={} tool={} decision={} reason=\"{}\"",
                 entry.upstream(), entry.sessionId(), entry.method(), entry.toolName(), entry.decision(), entry.reason());

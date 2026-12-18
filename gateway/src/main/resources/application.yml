@@ -36,6 +36,24 @@ toolgate:
   admin:
     # No default on purpose: toolgate refuses to start without an admin key.
     api-key: ${TOOLGATE_ADMIN_KEY}
+    # Optional second key that can only approve or deny held calls (/admin/approvals).
+    approver-key: ${TOOLGATE_APPROVER_KEY:}
+  policy:
+    # STRICT: hold any call that would give one session untrusted input, private data and a way
+    #         to send data out (the Rule of Two).
+    # DATA_FLOW: hold an outbound call only if it carries private data and the session read
+    #            untrusted content.
+    # MONITOR: decide as STRICT, but only log what would have been held.  OFF: no checks.
+    rule-of-two: ${TOOLGATE_RULE_OF_TWO:STRICT}
+    approval-ttl: 15m
+    session-idle-timeout: 1h
+    # What each tool touches. tool "*" (or no tool) means every tool on that upstream.
+    labels:
+      - { upstream: github, tool: list_issues, labels: [UNTRUSTED] }
+      - { upstream: github, tool: get_file_contents, labels: [PRIVATE] }
+      - { upstream: github, tool: create_pull_request, labels: [EXTERNAL] }
+      - { upstream: notes, tool: read_note, labels: [UNTRUSTED] }
+      - { upstream: mailer, tool: send_email, labels: [EXTERNAL] }
   secrets:
     # Base64 of 32 random bytes; encrypts every stored credential. Generate: openssl rand -base64 32
     # No default on purpose: toolgate refuses to start without it.
@@ -51,4 +69,8 @@ toolgate:
       timeout: 30s
     mailer:
       url: ${TOOLGATE_MAILER_URL:http://localhost:9090/mailer/mcp}
+      timeout: 30s
+    # The week 3 demo's pretend GitHub (also in demo-server).
+    github:
+      url: ${TOOLGATE_GITHUB_URL:http://localhost:9090/github/mcp}
       timeout: 30s

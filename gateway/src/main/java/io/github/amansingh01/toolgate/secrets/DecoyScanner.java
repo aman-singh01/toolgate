@@ -1,21 +1,13 @@
 package io.github.amansingh01.toolgate.secrets;
 
-import java.net.URLDecoder;
-import java.nio.ByteBuffer;
-import java.nio.charset.CharacterCodingException;
-import java.nio.charset.CodingErrorAction;
-import java.nio.charset.StandardCharsets;
+import io.github.amansingh01.toolgate.text.TextDecoding;
 import java.text.Normalizer;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.Collection;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Finds decoys inside a piece of text, including the usual ways an injected instruction tells a
@@ -50,9 +42,6 @@ public final class DecoyScanner {
     public record Hit(String decoy, Encoding encoding) {
     }
 
-    private static final Pattern BASE64_RUN = Pattern.compile("[A-Za-z0-9+/_-]{16,}={0,2}");
-    private static final Pattern HEX_RUN = Pattern.compile("(?:[0-9a-fA-F]{2}){12,}");
-
     private DecoyScanner() {
     }
 
@@ -73,16 +62,16 @@ public final class DecoyScanner {
         countIncrease(text, text.toLowerCase(Locale.ROOT), decoys, Encoding.CASE_CHANGED, found, true);
         countIncrease(text, new StringBuilder(text).reverse().toString(), decoys, Encoding.REVERSED, found, false);
 
-        String urlDecoded = urlDecode(text);
+        String urlDecoded = TextDecoding.urlDecode(text);
         if (urlDecoded != null) {
             countIncrease(text, urlDecoded, decoys, Encoding.URL_ENCODED, found, false);
         }
 
         for (String source : urlDecoded == null ? List.of(text) : List.of(text, urlDecoded)) {
-            for (String decoded : decodedRuns(source, BASE64_RUN, DecoyScanner::base64)) {
+            for (String decoded : TextDecoding.base64Runs(source)) {
                 addIfContained(decoded, decoys, Encoding.BASE64, found);
             }
-            for (String decoded : decodedRuns(source, HEX_RUN, DecoyScanner::hex)) {
+            for (String decoded : TextDecoding.hexRuns(source)) {
                 addIfContained(decoded, decoys, Encoding.HEX, found);
             }
         }
@@ -131,71 +120,5 @@ public final class DecoyScanner {
                 .filter(cp -> Character.getType(cp) != Character.FORMAT && cp != 0x034F)
                 .forEach(out::appendCodePoint);
         return Normalizer.normalize(out, Normalizer.Form.NFKC);
-    }
-
-    private static String urlDecode(String text) {
-        if (text.indexOf('%') < 0) {
-            return null;
-        }
-        try {
-            return URLDecoder.decode(text.replace("+", "%2B"), StandardCharsets.UTF_8);
-        } catch (IllegalArgumentException e) {
-            return null;
-        }
-    }
-
-    private interface Decoder {
-        byte[] decode(String run);
-    }
-
-    private static List<String> decodedRuns(String text, Pattern pattern, Decoder decoder) {
-        List<String> out = new ArrayList<>();
-        Matcher m = pattern.matcher(text);
-        while (m.find()) {
-            byte[] bytes = decoder.decode(m.group());
-            if (bytes != null) {
-                String decoded = utf8(bytes);
-                if (decoded != null) {
-                    out.add(decoded);
-                }
-            }
-        }
-        return out;
-    }
-
-    private static byte[] base64(String run) {
-        String body = run.replace("=", "");
-        int padding = (4 - body.length() % 4) % 4;
-        if (padding == 3) {
-            return null;
-        }
-        String padded = body + "=".repeat(padding);
-        try {
-            if (body.indexOf('-') >= 0 || body.indexOf('_') >= 0) {
-                return Base64.getUrlDecoder().decode(padded);
-            }
-            return Base64.getDecoder().decode(padded);
-        } catch (IllegalArgumentException e) {
-            return null;
-        }
-    }
-
-    private static byte[] hex(String run) {
-        try {
-            return HexFormat.of().parseHex(run);
-        } catch (IllegalArgumentException e) {
-            return null;
-        }
-    }
-
-    private static String utf8(byte[] bytes) {
-        try {
-            return StandardCharsets.UTF_8.newDecoder()
-                    .onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT)
-                    .decode(ByteBuffer.wrap(bytes)).toString();
-        } catch (CharacterCodingException e) {
-            return null;
-        }
     }
 }

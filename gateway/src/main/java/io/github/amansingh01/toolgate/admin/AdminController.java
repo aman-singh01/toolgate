@@ -94,6 +94,7 @@ public class AdminController {
     @GetMapping("/audit")
     public Page<AuditEvent> audit(@RequestParam(required = false) String upstream,
                                   @RequestParam(required = false) String session,
+                                  @RequestParam(required = false) String agentSession,
                                   @RequestParam(required = false) String tool,
                                   @RequestParam(required = false) AuditDecision decision,
                                   @RequestParam(defaultValue = "0") int page,
@@ -105,6 +106,9 @@ public class AdminController {
             }
             if (session != null) {
                 where.add(cb.equal(root.get("sessionId"), session));
+            }
+            if (agentSession != null) {
+                where.add(cb.equal(root.get("agentSession"), agentSession));
             }
             if (tool != null) {
                 where.add(cb.equal(root.get("toolName"), tool));

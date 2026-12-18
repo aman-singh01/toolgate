@@ -14,28 +14,44 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * Authenticates admin requests by the {@code X-Admin-Key} header. The comparison is constant
- * time, so response timing doesn't leak how much of a guessed key was right.
+ * Authenticates admin requests by the {@code X-Admin-Key} header. The admin key gets ROLE_ADMIN;
+ * the optional approver key gets ROLE_APPROVER, which can only decide held calls. Comparisons are
+ * constant time, so response timing doesn't leak how much of a guessed key was right.
  */
 public class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
 
     public static final String HEADER = "X-Admin-Key";
 
-    private final byte[] expected;
+    private final byte[] adminKey;
+    private final byte[] approverKey;
 
-    public ApiKeyAuthenticationFilter(String apiKey) {
-        this.expected = apiKey.getBytes(StandardCharsets.UTF_8);
+    public ApiKeyAuthenticationFilter(String apiKey, String approverKey) {
+        this.adminKey = apiKey.getBytes(StandardCharsets.UTF_8);
+        this.approverKey = approverKey == null || approverKey.isBlank()
+                ? null : approverKey.getBytes(StandardCharsets.UTF_8);
+        if (this.approverKey != null && MessageDigest.isEqual(this.adminKey, this.approverKey)) {
+            throw new IllegalStateException("the approver key must differ from the admin key");
+        }
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         String provided = request.getHeader(HEADER);
-        if (provided != null && MessageDigest.isEqual(expected, provided.getBytes(StandardCharsets.UTF_8))) {
-            var auth = new UsernamePasswordAuthenticationToken("admin", null,
-                    List.of(new SimpleGrantedAuthority("ROLE_ADMIN")));
-            SecurityContextHolder.getContext().setAuthentication(auth);
+        if (provided != null) {
+            byte[] given = provided.getBytes(StandardCharsets.UTF_8);
+            if (MessageDigest.isEqual(adminKey, given)) {
+                authenticate("admin", "ROLE_ADMIN");
+            } else if (approverKey != null && MessageDigest.isEqual(approverKey, given)) {
+                authenticate("approver", "ROLE_APPROVER");
+            }
         }
         chain.doFilter(request, response);
+    }
+
+    private static void authenticate(String principal, String role) {
+        var auth = new UsernamePasswordAuthenticationToken(principal, null,
+                List.of(new SimpleGrantedAuthority(role)));
+        SecurityContextHolder.getContext().setAuthentication(auth);
     }
 }

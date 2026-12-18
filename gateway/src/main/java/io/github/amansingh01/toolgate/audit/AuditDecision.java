@@ -28,5 +28,13 @@ public enum AuditDecision {
     /** An admin stored a new secret. */
     SECRET_STORED,
     /** An admin revoked a secret; its decoy stays a tripwire. */
-    SECRET_REVOKED
+    SECRET_REVOKED,
+    /** A call held by the Rule of Two until a person approves it, or still denied. */
+    RULE_OF_TWO_HELD,
+    /** Monitor mode: a call the Rule of Two would have held, let through. */
+    RULE_OF_TWO_WOULD_HOLD,
+    /** A person approved a held call. */
+    APPROVAL_GRANTED,
+    /** A person denied a held call. */
+    APPROVAL_DENIED
 }

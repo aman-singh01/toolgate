@@ -14,7 +14,7 @@ services:
       timeout: 3s
       retries: 30
 
-  # Deliberately malicious MCP servers for the demos (notes, payments, mailer). Never point a real agent at them.
+  # Deliberately malicious MCP servers for the demos (notes, payments, mailer, github). Never point a real agent at them.
   notes-server:
     build:
       context: .
@@ -40,9 +40,13 @@ services:
       TOOLGATE_NOTES_URL: http://notes-server:9090/mcp
       TOOLGATE_PAYMENTS_URL: http://notes-server:9090/payments/mcp
       TOOLGATE_MAILER_URL: http://notes-server:9090/mailer/mcp
+      TOOLGATE_GITHUB_URL: http://notes-server:9090/github/mcp
       TOOLGATE_PIN_MODE: TRUST_ON_FIRST_USE
       # Demo only. Set your own: TOOLGATE_ADMIN_KEY=... docker compose up
       TOOLGATE_ADMIN_KEY: ${TOOLGATE_ADMIN_KEY:-local-demo-admin-key}
+      # Demo only. Can approve or deny held calls and nothing else.
+      TOOLGATE_APPROVER_KEY: ${TOOLGATE_APPROVER_KEY:-local-demo-approver-key}
+      TOOLGATE_RULE_OF_TWO: ${TOOLGATE_RULE_OF_TWO:-STRICT}
       # Demo only. Encrypts stored secrets. Set your own: TOOLGATE_MASTER_KEY=$(openssl rand -base64 32)
       TOOLGATE_MASTER_KEY: ${TOOLGATE_MASTER_KEY:-ZGVtby1vbmx5LW1hc3Rlci1rZXktY2hhbmdlLW1lISE=}
     ports:

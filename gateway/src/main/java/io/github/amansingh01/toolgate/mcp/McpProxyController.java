@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.amansingh01.toolgate.config.ToolgateProperties;
 import io.github.amansingh01.toolgate.config.ToolgateProperties.Upstream;
+import java.util.regex.Pattern;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -23,6 +24,13 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class McpProxyController {
 
+    /**
+     * Ties calls to different upstreams into one agent session for the Rule of Two. MCP gives each
+     * server its own session id, so without this header each upstream is its own session.
+     */
+    public static final String AGENT_SESSION_HEADER = "X-Toolgate-Session";
+    private static final Pattern AGENT_SESSION = Pattern.compile("[A-Za-z0-9._:@-]{1,128}");
+
     private final ToolgateProperties properties;
     private final McpGatewayService gateway;
     private final ObjectMapper mapper;
@@ -37,7 +45,8 @@ public class McpProxyController {
     public ResponseEntity<JsonNode> post(@PathVariable String upstream,
                                          @RequestBody JsonNode message,
                                          @RequestHeader(value = UpstreamClient.SESSION_HEADER, required = false) String sessionId,
-                                         @RequestHeader(value = UpstreamClient.PROTOCOL_HEADER, required = false) String protocolVersion) {
+                                         @RequestHeader(value = UpstreamClient.PROTOCOL_HEADER, required = false) String protocolVersion,
+                                         @RequestHeader(value = AGENT_SESSION_HEADER, required = false) String agentSession) {
         Upstream target = properties.upstreams().get(upstream);
         if (target == null) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND)
@@ -45,8 +54,15 @@ public class McpProxyController {
                     .body(JsonRpc.error(mapper, message.get("id"), JsonRpc.INVALID_REQUEST,
                             "toolgate has no upstream called '" + upstream + "'", null));
         }
+        if (agentSession != null && !AGENT_SESSION.matcher(agentSession).matches()) {
+            return ResponseEntity.badRequest()
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(JsonRpc.error(mapper, message.get("id"), JsonRpc.INVALID_REQUEST,
+                            AGENT_SESSION_HEADER + " must be 1 to 128 letters, digits or . _ : @ -", null));
+        }
 
-        GatewayResult result = gateway.handle(upstream, target, message, sessionId, protocolVersion);
+        GatewayResult result = gateway.handle(upstream, target, message, sessionId, protocolVersion,
+                agentSessionKey(upstream, sessionId, agentSession));
         HttpHeaders headers = new HttpHeaders();
         if (result.sessionId() != null) {
             headers.set(UpstreamClient.SESSION_HEADER, result.sessionId());
@@ -73,5 +89,12 @@ public class McpProxyController {
         }
         gateway.closeSession(upstream, target, sessionId);
         return ResponseEntity.noContent().build();
+    }
+
+    static String agentSessionKey(String upstream, String mcpSession, String agentSession) {
+        if (agentSession != null) {
+            return agentSession;
+        }
+        return "mcp:" + upstream + ":" + (mcpSession == null ? "none" : mcpSession);
     }
 }

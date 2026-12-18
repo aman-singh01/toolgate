@@ -51,12 +51,15 @@ public class AuditEvent {
     @Column(name = "duration_ms")
     private Long durationMs;
 
+    @Column(name = "agent_session")
+    private String agentSession;
+
     protected AuditEvent() {
     }
 
     AuditEvent(Instant occurredAt, String sessionId, String upstream, String method, String rpcId,
                String toolName, AuditDecision decision, String reason, String arguments,
-               Integer upstreamStatus, Long durationMs) {
+               Integer upstreamStatus, Long durationMs, String agentSession) {
         this.occurredAt = occurredAt;
         this.sessionId = sessionId;
         this.upstream = upstream;
@@ -68,6 +71,7 @@ public class AuditEvent {
         this.arguments = arguments;
         this.upstreamStatus = upstreamStatus;
         this.durationMs = durationMs;
+        this.agentSession = agentSession;
     }
 
     public Long getId() {
@@ -116,5 +120,9 @@ public class AuditEvent {
 
     public Long getDurationMs() {
         return durationMs;
+    }
+
+    public String getAgentSession() {
+        return agentSession;
     }
 }

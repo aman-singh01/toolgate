@@ -1,12 +1,17 @@
 package io.github.amansingh01.toolgate.config;
 
+import io.github.amansingh01.toolgate.provenance.DataLabel;
+import io.github.amansingh01.toolgate.provenance.PolicyMode;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import java.net.URI;
 import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
 
@@ -22,10 +27,12 @@ public record ToolgateProperties(
         @Valid @NotNull Pinning pinning,
         @Valid @NotNull Audit audit,
         @Valid @NotNull Admin admin,
-        @Valid @NotNull Secrets secrets) {
+        @Valid @NotNull Secrets secrets,
+        @Valid Policy policy) {
 
     public ToolgateProperties {
         upstreams = upstreams == null ? Map.of() : Map.copyOf(new LinkedHashMap<>(upstreams));
+        policy = policy == null ? new Policy(null, null, null, null) : policy;
     }
 
     /** One MCP server reachable through toolgate at {@code /mcp/{name}}. */
@@ -57,7 +64,12 @@ public record ToolgateProperties(
         }
     }
 
-    public record Admin(@NotBlank String apiKey) {
+    /**
+     * {@code apiKey} can do everything under {@code /admin}. {@code approverKey} is optional and can
+     * only list, approve and deny held tool calls, so the person who approves calls doesn't also
+     * hold the keys to the secret store.
+     */
+    public record Admin(@NotBlank String apiKey, String approverKey) {
     }
 
     /**
@@ -69,6 +81,32 @@ public record ToolgateProperties(
 
         public Secrets {
             refreshInterval = refreshInterval == null ? Duration.ofSeconds(30) : refreshInterval;
+        }
+    }
+
+    /**
+     * Data provenance and the Rule of Two. {@code labels} says which tools return untrusted or
+     * private data and which send data out; {@code approvalTtl} is how long a held call waits for a
+     * person, and how long an approval stays usable; sessions idle longer than
+     * {@code sessionIdleTimeout} are forgotten.
+     */
+    public record Policy(PolicyMode ruleOfTwo, Duration approvalTtl, Duration sessionIdleTimeout,
+                         @Valid List<LabelRule> labels) {
+
+        public Policy {
+            ruleOfTwo = ruleOfTwo == null ? PolicyMode.STRICT : ruleOfTwo;
+            approvalTtl = approvalTtl == null ? Duration.ofMinutes(15) : approvalTtl;
+            sessionIdleTimeout = sessionIdleTimeout == null ? Duration.ofHours(1) : sessionIdleTimeout;
+            labels = labels == null ? List.of() : List.copyOf(labels);
+        }
+    }
+
+    /** Labels for one tool, or for every tool on the upstream when {@code tool} is {@code *}. */
+    public record LabelRule(@NotBlank String upstream, String tool, @NotEmpty Set<DataLabel> labels) {
+
+        public LabelRule {
+            tool = tool == null || tool.isBlank() ? "*" : tool;
+            labels = labels == null ? Set.of() : Set.copyOf(labels);
         }
     }
 }

@@ -17,9 +17,16 @@ public final class McpTestClient {
 
     private final HttpClient http = HttpClient.newHttpClient();
     private final String baseUrl;
+    private final String agentSession;
 
     public McpTestClient(int port) {
+        this(port, null);
+    }
+
+    /** Sends {@code X-Toolgate-Session} on every request, tying all upstreams into one session. */
+    public McpTestClient(int port, String agentSession) {
         this.baseUrl = "http://localhost:" + port;
+        this.agentSession = agentSession;
     }
 
     public record Reply(int status, String sessionId, JsonNode body) {
@@ -54,6 +61,13 @@ public final class McpTestClient {
         return request(upstream, session, "tools/call", params);
     }
 
+    public Reply call(String upstream, String session, String tool, JsonNode arguments) {
+        ObjectNode params = MAPPER.createObjectNode();
+        params.put("name", tool);
+        params.set("arguments", arguments);
+        return request(upstream, session, "tools/call", params);
+    }
+
     public Reply request(String upstream, String session, String method, JsonNode params) {
         ObjectNode message = MAPPER.createObjectNode();
         message.put("jsonrpc", "2.0");
@@ -79,6 +93,9 @@ public final class McpTestClient {
                     .POST(HttpRequest.BodyPublishers.ofString(MAPPER.writeValueAsString(message)));
             if (session != null) {
                 request.header("Mcp-Session-Id", session);
+            }
+            if (agentSession != null) {
+                request.header("X-Toolgate-Session", agentSession);
             }
             HttpResponse<String> response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
             JsonNode body = response.body() == null || response.body().isBlank()
