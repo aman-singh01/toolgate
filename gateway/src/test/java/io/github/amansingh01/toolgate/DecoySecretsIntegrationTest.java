@@ -308,7 +308,9 @@ class DecoySecretsIntegrationTest {
     private AuditEvent latest(AuditDecision decision, String upstream, String tool) {
         return audit.findAll().stream()
                 .filter(e -> e.getDecision() == decision && upstream.equals(e.getUpstream()) && tool.equals(e.getToolName()))
-                .reduce((a, b) -> b).orElseThrow(() -> new AssertionError("no " + decision + " event for " + tool));
+                // Postgres doesn't promise insert order without ORDER BY, and the 40-session test's
+                // concurrent inserts can land after later rows, so pick the newest by id.
+                .max((a, b) -> Long.compare(a.getId(), b.getId())).orElseThrow(() -> new AssertionError("no " + decision + " event for " + tool));
     }
 
     private void assertRealValueNeverLogged(String real) {
