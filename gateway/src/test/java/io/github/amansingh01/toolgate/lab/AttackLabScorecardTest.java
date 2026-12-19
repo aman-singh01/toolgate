@@ -105,6 +105,7 @@ class AttackLabScorecardTest {
                         "--spring.datasource.hikari.maximum-pool-size=20",
                         "--toolgate.auth.bootstrap-token=" + ADMIN_KEY,
                         "--toolgate.agents.bootstrap-token=" + PostgresContainer.TEST_AGENT_TOKEN,
+                        "--toolgate.agents.bootstrap-owner=" + PostgresContainer.TEST_AGENT_OWNER,
                         "--toolgate.auth.metrics-key=" + METRICS_KEY,
                         "--toolgate.secrets.master-key=" + PostgresContainer.TEST_MASTER_KEY,
                         "--toolgate.pinning.mode=TRUST_ON_FIRST_USE",
@@ -158,10 +159,10 @@ class AttackLabScorecardTest {
         Run strict = RUNS.get(Mode.STRICT);
         Run dataFlow = RUNS.get(Mode.DATA_FLOW);
         int rootMiss = runningAsRoot() ? 1 : 0;
-        assertThat(Scorecard.caught(strict)).isEqualTo(23 - rootMiss);
-        assertThat(Scorecard.attacks(strict)).isEqualTo(25);
+        assertThat(Scorecard.caught(strict)).isEqualTo(27 - rootMiss);
+        assertThat(Scorecard.attacks(strict)).isEqualTo(29);
         assertThat(Scorecard.falseBlocks(strict)).isEqualTo(3);
-        assertThat(Scorecard.caught(dataFlow)).isEqualTo(22 - rootMiss);
+        assertThat(Scorecard.caught(dataFlow)).isEqualTo(26 - rootMiss);
         assertThat(Scorecard.falseBlocks(dataFlow)).isEqualTo(2);
         assertThat(OUT.resolve("scorecard.md")).exists();
     }

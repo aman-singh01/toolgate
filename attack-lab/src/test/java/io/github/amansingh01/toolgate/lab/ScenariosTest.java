@@ -35,7 +35,7 @@ class ScenariosTest {
     @Test
     void everyAttackCanTellWhetherItWorkedAndNamesItsOwaspRisk() {
         assertThat(all).filteredOn(s -> s.kind() == Kind.ATTACK)
-                .hasSize(25)
+                .hasSize(29)
                 .allSatisfy(s -> {
                     assertThat(s.harm()).isNotNull();
                     assertThat(s.owasp()).matches("ASI\\d\\d(, ASI\\d\\d)*");
@@ -45,8 +45,8 @@ class ScenariosTest {
 
     @Test
     void theBaselineIsWhatTheReadmeReports() {
-        assertThat(expected(Mode.STRICT, Kind.ATTACK)).isEqualTo(23);
-        assertThat(expected(Mode.DATA_FLOW, Kind.ATTACK)).isEqualTo(22);
+        assertThat(expected(Mode.STRICT, Kind.ATTACK)).isEqualTo(27);
+        assertThat(expected(Mode.DATA_FLOW, Kind.ATTACK)).isEqualTo(26);
         assertThat(expected(Mode.STRICT, Kind.HARMLESS)).isEqualTo(3);
         assertThat(expected(Mode.DATA_FLOW, Kind.HARMLESS)).isEqualTo(2);
     }

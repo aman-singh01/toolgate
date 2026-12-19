@@ -81,6 +81,7 @@ class MultiInstanceIntegrationTest {
         properties.put("spring.datasource.password", postgres.getPassword());
         properties.put("toolgate.auth.bootstrap-token", PostgresContainer.TEST_ADMIN_TOKEN);
         properties.put("toolgate.agents.bootstrap-token", PostgresContainer.TEST_AGENT_TOKEN);
+        properties.put("toolgate.agents.bootstrap-owner", PostgresContainer.TEST_AGENT_OWNER);
         properties.put("toolgate.secrets.master-key", PostgresContainer.TEST_MASTER_KEY);
         properties.put("toolgate.pinning.mode", "TRUST_ON_FIRST_USE");
         properties.put("toolgate.policy.rule-of-two", "STRICT");

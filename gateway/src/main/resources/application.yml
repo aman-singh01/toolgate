@@ -77,6 +77,22 @@ toolgate:
     # Optional key that can only read /actuator/prometheus, sent as "Authorization: Bearer <key>".
     # An admin's token works there too.
     metrics-key: ${TOOLGATE_METRICS_KEY:}
+    # How long a person's toolgate token lasts, and the longest an admin can give one.
+    token-lifetime: ${TOOLGATE_TOKEN_LIFETIME:90d}
+    oidc:
+      # Optional single sign-on: people send a JWT from the company's OpenID Connect provider
+      # (Google, Okta, Entra ID, Keycloak...) instead of a toolgate token. audience is toolgate's
+      # client id there. With groups below, each sign-in sets the person's role from their groups
+      # and creates their account the first time; without, only existing accounts can sign in.
+      issuer: ${TOOLGATE_OIDC_ISSUER:}
+      jwk-set-uri: ${TOOLGATE_OIDC_JWK_SET_URI:}
+      audience: ${TOOLGATE_OIDC_AUDIENCE:}
+      username-claim: email
+      groups-claim: groups
+      admin-groups: ${TOOLGATE_OIDC_ADMIN_GROUPS:}
+      approver-groups: ${TOOLGATE_OIDC_APPROVER_GROUPS:}
+      viewer-groups: ${TOOLGATE_OIDC_VIEWER_GROUPS:}
+      auto-create: true
   agents:
     # Every MCP request must say which agent it is: Authorization: Bearer <agent token> (tga_...)
     # or an OAuth access token (below). Each agent has an owner and its own rules: which servers and
@@ -87,6 +103,8 @@ toolgate:
     # Generate: echo tga_$(openssl rand -hex 24)
     bootstrap-name: ${TOOLGATE_AGENT_BOOTSTRAP_NAME:bootstrap-agent}
     bootstrap-token: ${TOOLGATE_AGENT_BOOTSTRAP_TOKEN:}
+    # Who owns it; the bootstrap admin when empty.
+    bootstrap-owner: ${TOOLGATE_AGENT_BOOTSTRAP_OWNER:}
     # How long an instance remembers a signed-in agent; a change made on another instance applies
     # within this time.
     cache-ttl: 2s
@@ -108,6 +126,8 @@ toolgate:
     rule-of-two: ${TOOLGATE_RULE_OF_TWO:STRICT}
     approval-ttl: 15m
     session-idle-timeout: 1h
+    # Separation of duties: the owner of an agent may not approve that agent's held calls.
+    allow-self-approval: false
     # What each tool touches. tool "*" (or no tool) means every tool on that upstream.
     labels:
       - { upstream: github, tool: list_issues, labels: [UNTRUSTED] }

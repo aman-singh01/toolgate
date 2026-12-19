@@ -35,8 +35,14 @@ public final class LabHttpServer implements AutoCloseable {
 
     private final HttpServer server;
     private final Map<String, ToolServer> servers = new LinkedHashMap<>();
+    private final LabIdp idp;
 
     public LabHttpServer(String host, int port, List<ToolServer> toolServers) {
+        this(host, port, toolServers, null);
+    }
+
+    public LabHttpServer(String host, int port, List<ToolServer> toolServers, LabIdp idp) {
+        this.idp = idp;
         toolServers.forEach(s -> servers.put(s.name(), s));
         try {
             server = HttpServer.create(new InetSocketAddress(host, port), 512);
@@ -59,6 +65,13 @@ public final class LabHttpServer implements AutoCloseable {
 
     private void handle(HttpExchange exchange) throws IOException {
         try (exchange) {
+            if (idp != null && "/idp/jwks".equals(exchange.getRequestURI().getPath())) {
+                byte[] body = idp.jwks().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().add("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+                return;
+            }
             String[] path = exchange.getRequestURI().getPath().split("/");
             ToolServer target = path.length == 3 && "mcp".equals(path[2]) ? servers.get(path[1]) : null;
             if (target == null) {

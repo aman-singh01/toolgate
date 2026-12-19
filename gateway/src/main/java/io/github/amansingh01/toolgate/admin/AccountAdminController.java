@@ -45,48 +45,53 @@ public class AccountAdminController {
         this.audit = audit;
     }
 
-    public record CreateRequest(String username, String displayName, String role) {
+    /** {@code tokenLifetime} is an ISO-8601 duration such as {@code P30D}; left out, the default lifetime. */
+    public record CreateRequest(String username, String displayName, String role, String tokenLifetime) {
+    }
+
+    public record TokenRequest(String tokenLifetime) {
     }
 
     public record RoleRequest(String role) {
     }
 
     public record AccountView(String username, String displayName, Role role, boolean enabled, String tokenHint,
-                              Instant tokenIssuedAt, Instant createdAt, String createdBy, Instant disabledAt,
-                              String disabledBy, Instant lastUsedAt) {
+                              Instant tokenIssuedAt, Instant tokenExpiresAt, Instant createdAt, String createdBy,
+                              Instant disabledAt, String disabledBy, Instant lastUsedAt, Instant lastSsoAt) {
 
-        static AccountView of(Account a) {
+        static AccountView of(Account a, java.time.Duration lifetime) {
             return new AccountView(a.getUsername(), a.getDisplayName(), a.getRole(), a.isEnabled(), a.getTokenHint(),
-                    a.getTokenIssuedAt(), a.getCreatedAt(), a.getCreatedBy(), a.getDisabledAt(), a.getDisabledBy(),
-                    a.getLastUsedAt());
+                    a.getTokenIssuedAt(), a.tokenExpiresAt(lifetime), a.getCreatedAt(), a.getCreatedBy(),
+                    a.getDisabledAt(), a.getDisabledBy(), a.getLastUsedAt(), a.getLastSsoAt());
         }
     }
 
     /** An account and the token just issued for it. The only response that ever holds a token. */
     public record IssuedView(AccountView account, String token) {
 
-        static IssuedView of(Issued issued) {
-            return new IssuedView(AccountView.of(issued.account()), issued.token());
+        static IssuedView of(Issued issued, java.time.Duration lifetime) {
+            return new IssuedView(AccountView.of(issued.account(), lifetime), issued.token());
         }
     }
 
     @GetMapping("/accounts")
     public List<AccountView> list() {
-        return accounts.list().stream().map(AccountView::of).toList();
+        return accounts.list().stream().map(this::view).toList();
     }
 
     @GetMapping("/accounts/{username}")
     public AccountView get(@PathVariable String username) {
-        return AccountView.of(accounts.get(username));
+        return view(accounts.get(username));
     }
 
     @PostMapping("/accounts")
     @ResponseStatus(HttpStatus.CREATED)
     public IssuedView create(@RequestBody CreateRequest request, Principal admin) {
-        Issued issued = accounts.create(request.username(), request.displayName(), role(request.role()), admin.getName());
+        Issued issued = accounts.create(request.username(), request.displayName(), role(request.role()), admin.getName(),
+                lifetime(request.tokenLifetime()));
         record(AuditDecision.ACCOUNT_CREATED, "account '" + issued.account().getUsername() + "' created as "
                 + issued.account().getRole() + " by " + admin.getName(), admin);
-        return IssuedView.of(issued);
+        return issued(issued);
     }
 
     @PostMapping("/accounts/{username}/disable")
@@ -94,14 +99,14 @@ public class AccountAdminController {
         Account account = accounts.disable(username, admin.getName());
         record(AuditDecision.ACCOUNT_CHANGED, "account '" + account.getUsername() + "' disabled by " + admin.getName()
                 + "; its token stopped working", admin);
-        return AccountView.of(account);
+        return view(account);
     }
 
     @PostMapping("/accounts/{username}/enable")
     public AccountView enable(@PathVariable String username, Principal admin) {
         Account account = accounts.enable(username);
         record(AuditDecision.ACCOUNT_CHANGED, "account '" + account.getUsername() + "' enabled by " + admin.getName(), admin);
-        return AccountView.of(account);
+        return view(account);
     }
 
     @PostMapping("/accounts/{username}/role")
@@ -109,27 +114,52 @@ public class AccountAdminController {
         Account account = accounts.changeRole(username, role(request.role()));
         record(AuditDecision.ACCOUNT_CHANGED, "account '" + account.getUsername() + "' is now " + account.getRole()
                 + ", changed by " + admin.getName(), admin);
-        return AccountView.of(account);
+        return view(account);
     }
 
     @PostMapping("/accounts/{username}/token")
-    public IssuedView newToken(@PathVariable String username, Principal admin) {
-        Issued issued = accounts.newToken(username);
+    public IssuedView newToken(@PathVariable String username,
+                               @RequestBody(required = false) TokenRequest request, Principal admin) {
+        Issued issued = accounts.newToken(username, lifetime(request == null ? null : request.tokenLifetime()));
         record(AuditDecision.TOKEN_ISSUED, "new token for '" + issued.account().getUsername() + "' issued by "
                 + admin.getName() + "; the old one stopped working", admin);
-        return IssuedView.of(issued);
+        return issued(issued);
     }
 
     @GetMapping("/me")
     public AccountView me(Principal me) {
-        return AccountView.of(accounts.get(me.getName()));
+        return view(accounts.get(me.getName()));
     }
 
     @PostMapping("/me/token")
     public IssuedView newOwnToken(Principal me) {
         Issued issued = accounts.newToken(me.getName());
         record(AuditDecision.TOKEN_ISSUED, "'" + me.getName() + "' issued themselves a new token; the old one stopped working", me);
-        return IssuedView.of(issued);
+        return issued(issued);
+    }
+
+    private AccountView view(Account a) {
+        return AccountView.of(a, accounts.tokenLifetime());
+    }
+
+    private IssuedView issued(Issued issued) {
+        return IssuedView.of(issued, accounts.tokenLifetime());
+    }
+
+    private static java.time.Duration lifetime(String text) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        try {
+            return java.time.Duration.parse(text.strip());
+        } catch (java.time.format.DateTimeParseException e) {
+            // Also take days, the way people write them: P30D is not a Duration, so try it as a Period.
+            try {
+                return java.time.Duration.ofDays(java.time.Period.parse(text.strip()).getDays());
+            } catch (java.time.format.DateTimeParseException e2) {
+                throw new IllegalArgumentException("tokenLifetime must be an ISO-8601 duration such as P30D or PT8H");
+            }
+        }
     }
 
     private void record(AuditDecision decision, String reason, Principal who) {

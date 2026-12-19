@@ -1,6 +1,7 @@
 package io.github.amansingh01.toolgate.security;
 
 import io.github.amansingh01.toolgate.accounts.AccountService;
+import io.github.amansingh01.toolgate.accounts.PeopleSso;
 import io.github.amansingh01.toolgate.agents.AgentOAuth;
 import io.github.amansingh01.toolgate.agents.AgentService;
 import io.github.amansingh01.toolgate.config.ToolgateProperties;
@@ -31,7 +32,7 @@ public class SecurityConfig {
 
     @Bean
     SecurityFilterChain filterChain(HttpSecurity http, ToolgateProperties properties, AccountService accounts,
-                                    AgentService agents, AgentOAuth agentOAuth) throws Exception {
+                                    AgentService agents, AgentOAuth agentOAuth, PeopleSso sso) throws Exception {
         boolean agentsSignIn = properties.agents().requireSignIn();
         return http
                 // Stateless JSON APIs with header-based auth: no cookies, so CSRF protection does not apply.
@@ -39,7 +40,7 @@ public class SecurityConfig {
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .httpBasic(basic -> basic.disable())
                 .formLogin(form -> form.disable())
-                .addFilterBefore(new TokenAuthenticationFilter(accounts, agents, agentOAuth, properties.auth().metricsKey()),
+                .addFilterBefore(new TokenAuthenticationFilter(accounts, agents, agentOAuth, sso, properties.auth().metricsKey()),
                         UsernamePasswordAuthenticationFilter.class)
                 .authorizeHttpRequests(auth -> {
                     // Let a 403 reach the client as a 403, not as a 401 from the error page.
@@ -89,7 +90,11 @@ public class SecurityConfig {
                         + ProtectedResourceController.metadataUrl(request) + "\"");
             } else {
                 boolean legacy = request.getAttribute(TokenAuthenticationFilter.LEGACY_ATTRIBUTE) != null;
-                message = legacy
+                Object expired = request.getAttribute(TokenAuthenticationFilter.EXPIRED_ATTRIBUTE);
+                message = expired != null
+                        ? "your toolgate token expired at " + expired + "; ask an admin for a new one, or sign in "
+                                + "with single sign-on if it is set up"
+                        : legacy
                         ? "X-Admin-Key was replaced by personal accounts in toolgate 0.3: send Authorization: Bearer <your token>"
                         : "send Authorization: Bearer <your toolgate token>";
                 response.setHeader("WWW-Authenticate", "Bearer realm=\"toolgate\"");

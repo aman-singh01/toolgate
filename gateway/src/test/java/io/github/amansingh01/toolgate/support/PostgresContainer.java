@@ -18,6 +18,12 @@ public final class PostgresContainer {
     public static final String TEST_AGENT_TOKEN = "tga_test-bootstrap-agent-token-0123456789abcdef";
 
     /**
+     * Who owns the bootstrap agent. Not the test admin, who approves held calls in many tests and
+     * may not approve calls made by an agent they own.
+     */
+    public static final String TEST_AGENT_OWNER = "agent-owner";
+
+    /**
      * Spring keeps every test context it has started, each with its own connection pool, so the
      * default of 100 connections runs out once enough test classes have run.
      */

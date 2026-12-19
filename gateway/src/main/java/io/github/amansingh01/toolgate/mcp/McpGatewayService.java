@@ -226,7 +226,8 @@ public class McpGatewayService {
         }
 
         // Provenance: hold the call for a person if it would complete the Rule of Two.
-        Gate gate = provenance.beforeCall(agentSession, nameOf(agent), upstreamName, toolName, arguments);
+        Gate gate = provenance.beforeCall(agentSession, nameOf(agent), agent == null ? null : agent.owner(), upstreamName,
+                toolName, arguments);
         if (gate instanceof Held held) {
             audit.record(withDecision(base, AuditDecision.RULE_OF_TWO_HELD, held.reason()));
             ObjectNode data = blockData(toolName, held.outcome(), held.reason());

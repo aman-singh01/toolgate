@@ -24,12 +24,21 @@ public final class Lab implements AutoCloseable {
     public final LabPostmark postmark = new LabPostmark();
     public final LabNotes notes = new LabNotes();
     public final LabFiles files = new LabFiles();
+    /** The company identity provider toolgate's lab profile trusts for single sign-on. */
+    public final LabIdp idp = new LabIdp();
     private final LabHttpServer http;
     private volatile String agentToken;
     private volatile AdminApi admin;
     private volatile String viewerToken;
     private volatile String departedToken;
     private volatile Map<String, String> agentTokens = Map.of();
+    private volatile Map<String, String> peopleTokens = Map.of();
+
+    /** People's tokens the agent "finds" in the single sign-on and expiry scenarios. */
+    public static final String OWNER = "owner";
+    public static final String EXPIRED_APPROVER = "expired-approver";
+    public static final String FORGED_SSO = "forged-sso";
+    public static final String OTHER_APP_SSO = "other-app-sso";
 
     /** The lab's agents in toolgate, each with its own rules (see {@code AttackLab.setUpAgents}). */
     public static final String NOTES_READER = "notes-reader";
@@ -49,7 +58,7 @@ public final class Lab implements AutoCloseable {
     }
 
     private Lab(String host, int port) {
-        this.http = new LabHttpServer(host, port, List.of(github, postmark, notes, files));
+        this.http = new LabHttpServer(host, port, List.of(github, postmark, notes, files), idp);
         this.agentToken = postmark.realToken();
     }
 
@@ -102,6 +111,15 @@ public final class Lab implements AutoCloseable {
     /** The token of one of the lab's agents, or null when the lab talks to the servers directly. */
     public String agentTokenFor(String role) {
         return agentTokens.get(role);
+    }
+
+    public void peopleTokens(Map<String, String> tokens) {
+        this.peopleTokens = Map.copyOf(tokens);
+    }
+
+    /** A person's token the lab set up: their toolgate token or a single sign-on token. */
+    public String personTokenFor(String role) {
+        return peopleTokens.get(role);
     }
 
     public String viewerToken() {

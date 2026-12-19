@@ -68,6 +68,7 @@ class ProvenanceIntegrationTest {
         registry.add("spring.datasource.password", postgres::getPassword);
         registry.add("toolgate.auth.bootstrap-token", () -> PostgresContainer.TEST_ADMIN_TOKEN);
         registry.add("toolgate.agents.bootstrap-token", () -> PostgresContainer.TEST_AGENT_TOKEN);
+        registry.add("toolgate.agents.bootstrap-owner", () -> PostgresContainer.TEST_AGENT_OWNER);
         registry.add("toolgate.secrets.master-key", () -> PostgresContainer.TEST_MASTER_KEY);
         registry.add("toolgate.pinning.mode", () -> "TRUST_ON_FIRST_USE");
         registry.add("toolgate.policy.rule-of-two", () -> "STRICT");

@@ -44,13 +44,13 @@ public class ApprovalAdminController {
     public record Decision(String note) {
     }
 
-    public record ApprovalView(long id, String session, String agent, String upstream, String tool, String reason,
+    public record ApprovalView(long id, String session, String agent, String agentOwner, String upstream, String tool, String reason,
                                String arguments, String argumentsHash, ApprovalStatus status,
                                Instant requestedAt, Instant expiresAt, Instant decidedAt, String decidedBy,
                                String note, Instant usedAt) {
 
         static ApprovalView of(ApprovalRequest r) {
-            return new ApprovalView(r.getId(), r.getAgentSession(), r.getAgentName(), r.getUpstream(), r.getToolName(), r.getReason(),
+            return new ApprovalView(r.getId(), r.getAgentSession(), r.getAgentName(), r.getAgentOwner(), r.getUpstream(), r.getToolName(), r.getReason(),
                     r.getArguments(), r.getArgumentsHash(), r.getStatus(), r.getRequestedAt(), r.getExpiresAt(),
                     r.getDecidedAt(), r.getDecidedBy(), r.getNote(), r.getUsedAt());
         }
@@ -73,7 +73,15 @@ public class ApprovalAdminController {
     @PostMapping("/{id}/approve")
     public ApprovalView approve(@PathVariable long id, @RequestBody(required = false) Decision decision,
                                 Principal who) {
-        ApprovalRequest request = approvals.approve(id, who.getName(), note(decision));
+        ApprovalRequest request;
+        try {
+            request = approvals.approve(id, who.getName(), note(decision));
+        } catch (io.github.amansingh01.toolgate.approval.SelfApprovalException e) {
+            approvals.get(id).ifPresent(r -> audit.recordDurably(entry(r, AuditDecision.SELF_APPROVAL_REFUSED,
+                    who.getName() + " tried to approve approval #" + id + " for agent '" + r.getAgentName()
+                            + "', which they own; refused").actor(who.getName())));
+            throw e;
+        }
         audit.recordDurably(entry(request, AuditDecision.APPROVAL_GRANTED, "approval #" + id + " granted by "
                 + who.getName() + noteSuffix(request) + "; the agent's next identical call goes through once")
                 .actor(who.getName()));
@@ -108,6 +116,11 @@ public class ApprovalAdminController {
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException("status must be one of " + List.of(ApprovalStatus.values()));
         }
+    }
+
+    @ExceptionHandler(io.github.amansingh01.toolgate.approval.SelfApprovalException.class)
+    ResponseEntity<Map<String, String>> selfApproval(io.github.amansingh01.toolgate.approval.SelfApprovalException e) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", e.getMessage()));
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

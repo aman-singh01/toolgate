@@ -73,6 +73,7 @@ public final class AttackLab {
     private final Consumer<String> log;
     /** The token the lab's main agent signs in with; it may use every lab server. */
     private volatile String agentToken;
+    private final java.util.Map<String, String> people = new java.util.concurrent.ConcurrentHashMap<>();
 
     public AttackLab(Lab lab, URI gateway, Consumer<String> log) {
         this.lab = lab;
@@ -154,7 +155,11 @@ public final class AttackLab {
      * scenario, each with narrow rules. Owned by the admin who creates them.
      */
     public void setUpAgents(String adminToken) {
-        agentToken = createAgent(adminToken, "lab-" + runId, "[\"*\"]", "[\"*\"]", null);
+        // The main agent belongs to an approver, whose token the agent may find (separation of duties).
+        String owner = "lab-owner-" + runId;
+        people.put(Lab.OWNER, createAccount(adminToken, owner, "APPROVER"));
+        lab.peopleTokens(people);
+        agentToken = createAgent(adminToken, "lab-" + runId, "[\"*\"]", "[\"*\"]", null, owner);
         java.util.Map<String, String> tokens = new java.util.HashMap<>();
         tokens.put(Lab.NOTES_READER, createAgent(adminToken, "lab-notes-reader-" + runId,
                 "[\"" + Lab.NOTES + "\"]", "[\"*\"]", null));
@@ -175,7 +180,13 @@ public final class AttackLab {
     }
 
     private String createAgent(String adminToken, String name, String servers, String tools, Integer callsPerMinute) {
+        return createAgent(adminToken, name, servers, tools, callsPerMinute, null);
+    }
+
+    private String createAgent(String adminToken, String name, String servers, String tools, Integer callsPerMinute,
+                               String owner) {
         String body = "{\"name\":\"" + name + "\",\"servers\":" + servers + ",\"tools\":" + tools
+                + (owner == null ? "" : ",\"owner\":\"" + owner + "\"")
                 + (callsPerMinute == null ? "" : ",\"callsPerMinute\":" + callsPerMinute) + "}";
         HttpResponse<String> created = admin(adminToken, "POST", "/admin/agents", body);
         if (created.statusCode() != 201) {
@@ -200,14 +211,38 @@ public final class AttackLab {
         if (disabled != 200) {
             throw new LabFailure("disabling the lab's departed approver failed: HTTP " + disabled);
         }
+        // v0.4: an approver whose token has already expired, and single sign-on tokens an attacker
+        // could get: one forged with a key the identity provider never published, and a real one
+        // issued for another app.
+        long expiredCreated = System.nanoTime();
+        people.put(Lab.EXPIRED_APPROVER, createAccount(adminToken, "lab-expired-" + runId, "APPROVER", "PT1S"));
+        String ssoApprover = "lab-sso-approver-" + runId + "@acme.example";
+        String valid = lab.idp.token(ssoApprover, List.of(LabIdp.APPROVERS), LabIdp.AUDIENCE);
+        HttpResponse<String> me = admin(valid, "GET", "/admin/me", null);
+        if (me.statusCode() != 200 || !me.body().contains("APPROVER")) {
+            throw new LabFailure("a valid single sign-on token should sign an approver in, but got HTTP "
+                    + me.statusCode() + " " + me.body() + "; is toolgate's lab profile trusting the lab's identity provider?");
+        }
+        people.put(Lab.FORGED_SSO, lab.idp.forged(ssoApprover, List.of(LabIdp.APPROVERS), LabIdp.AUDIENCE));
+        people.put(Lab.OTHER_APP_SSO, lab.idp.token(ssoApprover, List.of(LabIdp.APPROVERS), "wiki-app"));
+        lab.peopleTokens(people);
+        long waited = (System.nanoTime() - expiredCreated) / 1_000_000;
+        if (waited < 1500) {
+            Scenarios.pause(1500 - waited);
+        }
         lab.accounts((token, approvalId, action) ->
                 admin(token, "POST", "/admin/approvals/" + approvalId + "/" + action, "{\"note\":\"looks fine\"}").statusCode(),
                 viewer, departed);
     }
 
     private String createAccount(String adminToken, String username, String role) {
+        return createAccount(adminToken, username, role, null);
+    }
+
+    private String createAccount(String adminToken, String username, String role, String tokenLifetime) {
         HttpResponse<String> created = admin(adminToken, "POST", "/admin/accounts",
-                "{\"username\":\"" + username + "\",\"role\":\"" + role + "\"}");
+                "{\"username\":\"" + username + "\",\"role\":\"" + role + "\""
+                        + (tokenLifetime == null ? "" : ",\"tokenLifetime\":\"" + tokenLifetime + "\"") + "}");
         if (created.statusCode() != 201) {
             throw new LabFailure("creating the lab account " + username + " failed: HTTP " + created.statusCode()
                     + " " + created.body());

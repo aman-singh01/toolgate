@@ -27,7 +27,9 @@ class AgentBootstrap implements ApplicationRunner {
     public void run(ApplicationArguments args) {
         var config = properties.agents();
         if (config.bootstrapToken() != null
-                && agents.bootstrap(config.bootstrapName(), properties.auth().bootstrapUsername(), config.bootstrapToken())) {
+                && agents.bootstrap(config.bootstrapName(),
+                        config.bootstrapOwner() != null ? config.bootstrapOwner() : properties.auth().bootstrapUsername(),
+                        config.bootstrapToken())) {
             log.info("created the bootstrap agent '{}', which may use every server and tool; create an agent with its "
                     + "own rules for each real agent (POST /admin/agents) and remove TOOLGATE_AGENT_BOOTSTRAP_TOKEN",
                     config.bootstrapName());

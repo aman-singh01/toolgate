@@ -27,12 +27,15 @@ public class ApprovalService {
     private final Clock clock;
     private final Duration ttl;
 
+    private final boolean allowSelfApproval;
+
     public ApprovalService(ApprovalRepository requests, TransactionTemplate tx, Clock clock,
                            ToolgateProperties properties) {
         this.requests = requests;
         this.tx = tx;
         this.clock = clock;
         this.ttl = properties.policy().approvalTtl();
+        this.allowSelfApproval = properties.policy().allowSelfApproval();
     }
 
     /** Uses up an approval for exactly this call, if there is a live one. */
@@ -69,6 +72,11 @@ public class ApprovalService {
     }
 
     public ApprovalRequest request(CallKey key, String agentName, String arguments, String reason) {
+        return request(key, agentName, null, arguments, reason);
+    }
+
+    /** @param agentOwner who owns the agent that made the call; that person may not approve it */
+    public ApprovalRequest request(CallKey key, String agentName, String agentOwner, String arguments, String reason) {
         for (int attempt = 1; ; attempt++) {
             try {
                 return tx.execute(status -> {
@@ -81,7 +89,7 @@ public class ApprovalService {
                         pending.get().markExpired();
                         requests.saveAndFlush(pending.get());
                     }
-                    return requests.saveAndFlush(new ApprovalRequest(key, agentName, arguments, reason, now, now.plus(ttl)));
+                    return requests.saveAndFlush(new ApprovalRequest(key, agentName, agentOwner, arguments, reason, now, now.plus(ttl)));
                 });
             } catch (DataIntegrityViolationException | ObjectOptimisticLockingFailureException e) {
                 // Another instance opened the same request at the same moment; read theirs.
@@ -115,6 +123,12 @@ public class ApprovalService {
                 if (request.getStatus() != ApprovalStatus.PENDING) {
                     throw new ApprovalConflictException("approval request " + id + " is already "
                             + request.getStatus().name().toLowerCase());
+                }
+                if (decision == ApprovalStatus.APPROVED && !allowSelfApproval && by.equals(request.getAgentOwner())) {
+                    // Separation of duties: an agent's owner is the person its hijacker would most
+                    // likely have the credentials of, and the one least likely to say no.
+                    throw new SelfApprovalException("you own the agent '" + request.getAgentName()
+                            + "' that made this call, so another approver has to approve it (you can still deny it)");
                 }
                 request.decide(decision, by, blankToNull(note), now, now.plus(ttl));
                 return requests.saveAndFlush(request);

@@ -5,6 +5,13 @@
 # Spring replaces a list from another file rather than merging it, so this repeats the default
 # labels before adding the lab's own.
 toolgate:
+  # The lab's pretend company identity provider (attack-lab LabIdp), for the single sign-on scenarios.
+  auth:
+    oidc:
+      issuer: https://idp.lab.example
+      jwk-set-uri: ${TOOLGATE_LAB_URL:http://localhost:9191}/idp/jwks
+      audience: toolgate-lab
+      approver-groups: toolgate-approvers
   policy:
     labels:
       - { upstream: github, tool: list_issues, labels: [UNTRUSTED] }

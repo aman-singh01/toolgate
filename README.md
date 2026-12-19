@@ -459,10 +459,29 @@ curl -H "Authorization: Bearer $TOOLGATE_BOOTSTRAP_TOKEN" -H 'Content-Type: appl
 ```
 
 - **Tokens.** `tg_` and 43 random characters, sent as `Authorization: Bearer`. The token is in that one response and nowhere else: toolgate stores only its SHA-256 (a slow password hash buys nothing for 256 random bits) and a short hint to tell tokens apart. The `tg_` prefix makes a leaked token easy to find in logs and for secret scanners to match.
+- **Tokens expire (v0.4).** After `toolgate.auth.token-lifetime`, 90 days by default; an expired token gets a `401` that says so. An admin can give a shorter one (`"tokenLifetime": "PT8H"` when creating an account or issuing a token), never a longer one. Tokens issued before v0.4 expire one lifetime after they were issued, and so does the bootstrap token.
 - **Locking someone out.** `POST /admin/accounts/{name}/disable` takes effect on the next request. `POST /admin/accounts/{name}/token` issues a new token and the old one stops working; anyone can do the same for themselves with `POST /admin/me/token`.
 - **Always an admin.** The last enabled admin can't be disabled or demoted (`409`).
 - **The first admin.** On a fresh database toolgate creates the account `admin` (or `TOOLGATE_BOOTSTRAP_USERNAME`) with `TOOLGATE_BOOTSTRAP_TOKEN`. Once it exists the setting is ignored, so issue yourself a new token and drop it from the environment. Several instances starting at once create it once.
+- **Nobody approves their own agent's call (v0.4).** Every agent has an owner, and a held call made by an agent can't be approved by the person who owns it (`403`, recorded as `SELF_APPROVAL_REFUSED`); another approver has to. The owner is whose credentials a hijacked agent is most likely to find, and the person least likely to say no. They can still deny it. `toolgate.policy.allow-self-approval: true` turns this off.
 - **From v0.2.** `TOOLGATE_ADMIN_KEY` and `TOOLGATE_APPROVER_KEY` are no longer read (toolgate logs a warning if they are set), and a request that still sends `X-Admin-Key` gets a `401` saying what replaced it. The metrics key stays, since Prometheus is not a person.
+
+### Single sign-on
+
+Instead of a toolgate token, people can send a JWT from the company's OpenID Connect provider (Google, Okta, Entra ID, or Keycloak, which is free and runs in Docker): the ID token their login already gave them, or an access token issued for toolgate.
+
+```yaml
+toolgate:
+  auth:
+    oidc:
+      issuer: https://accounts.google.com          # or your Okta, Entra ID or Keycloak issuer
+      audience: 1234-toolgate.apps.googleusercontent.com   # toolgate's client id there
+      admin-groups: [security-admins]
+      approver-groups: [security, payroll-approvers]
+      viewer-groups: [engineering]
+```
+
+toolgate checks the signature against the provider's published keys, the issuer, the expiry and the audience, so a token issued for another app, or by another provider, or signed with anyone else's key, is refused. The account is named by the `email` claim (only a verified address counts). With groups set, each sign-in sets the person's role from their groups (the highest that matches), the account is made on first sign-in, and someone in none of the groups is refused, so removing a person from the group at the provider removes their access here. Without groups, only people who already have an account can sign in, with the role it has. A disabled account stays locked out either way. Google ID tokens carry no groups, so with Google use accounts and roles in toolgate and leave the groups out.
 
 ## Agents
 

@@ -28,17 +28,23 @@ public interface AccountRepository extends JpaRepository<Account, Long> {
     @Transactional
     @Query(value = """
             INSERT INTO account (username, display_name, role, token_hash, token_hint, enabled, created_at,
-                                 created_by, token_issued_at, version)
+                                 created_by, token_issued_at, token_expires_at, version)
             VALUES (:username, 'Bootstrap admin', 'ADMIN', :tokenHash, :tokenHint, TRUE, :now, 'toolgate:bootstrap',
-                    :now, 0)
+                    :now, :expiresAt, 0)
             ON CONFLICT DO NOTHING
             """, nativeQuery = true)
     int insertBootstrapAdmin(@Param("username") String username, @Param("tokenHash") String tokenHash,
-                             @Param("tokenHint") String tokenHint, @Param("now") Instant now);
+                             @Param("tokenHint") String tokenHint, @Param("now") Instant now,
+                             @Param("expiresAt") Instant expiresAt);
 
     /** Records use at most about once a minute per account, so reads don't turn into writes. */
     @Modifying
     @Transactional
     @Query("UPDATE Account a SET a.lastUsedAt = :now WHERE a.id = :id AND (a.lastUsedAt IS NULL OR a.lastUsedAt < :before)")
     int touch(@Param("id") long id, @Param("now") Instant now, @Param("before") Instant before);
+
+    @Modifying
+    @Transactional
+    @Query("UPDATE Account a SET a.lastSsoAt = :now WHERE a.id = :id AND (a.lastSsoAt IS NULL OR a.lastSsoAt < :before)")
+    int touchSso(@Param("id") long id, @Param("now") Instant now, @Param("before") Instant before);
 }

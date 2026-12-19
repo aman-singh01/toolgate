@@ -30,10 +30,11 @@ public class Account {
     @Column(nullable = false)
     private Role role;
 
-    @Column(name = "token_hash", nullable = false)
+    /** Null for someone who only signs in through single sign-on. */
+    @Column(name = "token_hash")
     private String tokenHash;
 
-    @Column(name = "token_hint", nullable = false)
+    @Column(name = "token_hint")
     private String tokenHint;
 
     @Column(nullable = false)
@@ -45,8 +46,15 @@ public class Account {
     @Column(name = "created_by", nullable = false)
     private String createdBy;
 
-    @Column(name = "token_issued_at", nullable = false)
+    @Column(name = "token_issued_at")
     private Instant tokenIssuedAt;
+
+    /** When the token stops working. Null for tokens issued before v0.4: see {@link #tokenExpiresAt(Duration)}. */
+    @Column(name = "token_expires_at")
+    private Instant tokenExpiresAt;
+
+    @Column(name = "last_sso_at")
+    private Instant lastSsoAt;
 
     @Column(name = "disabled_at")
     private Instant disabledAt;
@@ -63,7 +71,8 @@ public class Account {
     protected Account() {
     }
 
-    Account(String username, String displayName, Role role, String tokenHash, String tokenHint, Instant now, String by) {
+    Account(String username, String displayName, Role role, String tokenHash, String tokenHint, Instant now, String by,
+            Instant tokenExpiresAt) {
         this.username = username;
         this.displayName = displayName;
         this.role = role;
@@ -72,13 +81,34 @@ public class Account {
         this.enabled = true;
         this.createdAt = now;
         this.createdBy = by;
-        this.tokenIssuedAt = now;
+        this.tokenIssuedAt = tokenHash == null ? null : now;
+        this.tokenExpiresAt = tokenHash == null ? null : tokenExpiresAt;
     }
 
-    void newToken(String hash, String hint, Instant now) {
+    void newToken(String hash, String hint, Instant now, Instant expiresAt) {
         this.tokenHash = hash;
         this.tokenHint = hint;
         this.tokenIssuedAt = now;
+        this.tokenExpiresAt = expiresAt;
+    }
+
+    void signedInWithSso(Instant now) {
+        this.lastSsoAt = now;
+    }
+
+    /**
+     * When the token stops working: as stored, or for a token issued before v0.4, one
+     * {@code lifetime} after it was issued.
+     */
+    public Instant tokenExpiresAt(java.time.Duration lifetime) {
+        if (tokenHash == null) {
+            return null;
+        }
+        return tokenExpiresAt != null ? tokenExpiresAt : tokenIssuedAt.plus(lifetime);
+    }
+
+    public Instant getLastSsoAt() {
+        return lastSsoAt;
     }
 
     void disable(String by, Instant now) {

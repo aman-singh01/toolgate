@@ -37,11 +37,11 @@ public record ToolgateProperties(
     @ConstructorBinding
     public ToolgateProperties {
         upstreams = upstreams == null ? Map.of() : Map.copyOf(new LinkedHashMap<>(upstreams));
-        policy = policy == null ? new Policy(null, null, null, null) : policy;
-        auth = auth == null ? new Auth(null, null, null) : auth;
+        policy = policy == null ? new Policy(null, null, null, null, null) : policy;
+        auth = auth == null ? new Auth(null, null, null, null, null) : auth;
         process = process == null ? new Process(null) : process;
         sessions = sessions == null ? new Sessions(null, null, null, null, null) : sessions;
-        agents = agents == null ? new Agents(null, null, null, null, null, null) : agents;
+        agents = agents == null ? new Agents(null, null, null, null, null, null, null) : agents;
     }
 
     /** Older code and tests build the properties without agent settings: they get the defaults. */
@@ -63,8 +63,14 @@ public record ToolgateProperties(
      * which agent opened an MCP session.
      */
     public record Agents(Boolean requireSignIn, String bootstrapName, String bootstrapToken, Duration cacheTtl,
-                         Duration sessionBindingTtl, @Valid OAuth oauth) {
+                         Duration sessionBindingTtl, @Valid OAuth oauth, String bootstrapOwner) {
 
+        public Agents(Boolean requireSignIn, String bootstrapName, String bootstrapToken, Duration cacheTtl,
+                      Duration sessionBindingTtl, OAuth oauth) {
+            this(requireSignIn, bootstrapName, bootstrapToken, cacheTtl, sessionBindingTtl, oauth, null);
+        }
+
+        @ConstructorBinding
         public Agents {
             requireSignIn = requireSignIn == null || requireSignIn;
             bootstrapName = bootstrapName == null || bootstrapName.isBlank() ? "bootstrap-agent" : bootstrapName;
@@ -73,6 +79,7 @@ public record ToolgateProperties(
             sessionBindingTtl = sessionBindingTtl == null || sessionBindingTtl.isNegative() || sessionBindingTtl.isZero()
                     ? Duration.ofDays(7) : sessionBindingTtl;
             oauth = oauth == null ? new OAuth(null, null, null, null) : oauth;
+            bootstrapOwner = bootstrapOwner == null || bootstrapOwner.isBlank() ? null : bootstrapOwner;
         }
 
         @Override
@@ -263,17 +270,73 @@ public record ToolgateProperties(
      * start. {@code metricsKey} is optional: sent as {@code Authorization: Bearer <key>}, it can read
      * {@code /actuator/prometheus} and nothing else, so a Prometheus server needs no account.
      */
-    public record Auth(String bootstrapUsername, String bootstrapToken, String metricsKey) {
+    public record Auth(String bootstrapUsername, String bootstrapToken, String metricsKey, Duration tokenLifetime,
+                       @Valid Oidc oidc) {
 
+        @ConstructorBinding
         public Auth {
             bootstrapUsername = bootstrapUsername == null || bootstrapUsername.isBlank() ? "admin" : bootstrapUsername;
             bootstrapToken = bootstrapToken == null || bootstrapToken.isBlank() ? null : bootstrapToken;
             metricsKey = metricsKey == null || metricsKey.isBlank() ? null : metricsKey;
+            tokenLifetime = tokenLifetime == null || tokenLifetime.isNegative() || tokenLifetime.isZero()
+                    ? Duration.ofDays(90) : tokenLifetime;
+            oidc = oidc == null ? new Oidc(null, null, null, null, null, null, null, null, null) : oidc;
+        }
+
+        public Auth(String bootstrapUsername, String bootstrapToken, String metricsKey) {
+            this(bootstrapUsername, bootstrapToken, metricsKey, null, null);
         }
 
         @Override
         public String toString() {
-            return "Auth[bootstrapUsername=" + bootstrapUsername + ", bootstrapToken=<hidden>, metricsKey=<hidden>]";
+            return "Auth[bootstrapUsername=" + bootstrapUsername + ", bootstrapToken=<hidden>, metricsKey=<hidden>, "
+                    + "tokenLifetime=" + tokenLifetime + ", oidc=" + oidc + "]";
+        }
+    }
+
+    /**
+     * Single sign-on for people: toolgate accepts a signed JWT (an ID token or access token) from
+     * the company's OpenID Connect provider, such as Google, Okta, Entra ID or Keycloak, in place of
+     * a toolgate token. {@code issuer} is the provider; its keys come from {@code jwkSetUri}, or
+     * from its discovery document when that is not set. {@code audience} is toolgate's client id
+     * there: a token issued for any other app is refused.
+     *
+     * <p>{@code usernameClaim} ({@code email} by default) names the toolgate account. With
+     * {@code adminGroups}, {@code approverGroups} or {@code viewerGroups} set, the person's role
+     * comes from the {@code groupsClaim} on every sign-in (the highest one that matches), the account
+     * is created on first sign-in when {@code autoCreate} is on, and someone in none of those groups
+     * is refused. Without groups, only people who already have an account can sign in, with the role
+     * it has. A disabled account stays locked out either way.
+     */
+    public record Oidc(String issuer, URI jwkSetUri, String audience, String usernameClaim, String groupsClaim,
+                       List<String> adminGroups, List<String> approverGroups, List<String> viewerGroups,
+                       Boolean autoCreate) {
+
+        public Oidc {
+            issuer = issuer == null || issuer.isBlank() ? null : issuer.strip();
+            audience = audience == null || audience.isBlank() ? null : audience.strip();
+            usernameClaim = usernameClaim == null || usernameClaim.isBlank() ? "email" : usernameClaim;
+            groupsClaim = groupsClaim == null || groupsClaim.isBlank() ? "groups" : groupsClaim;
+            adminGroups = clean(adminGroups);
+            approverGroups = clean(approverGroups);
+            viewerGroups = clean(viewerGroups);
+            autoCreate = autoCreate == null || autoCreate;
+            if (issuer != null && audience == null) {
+                throw new IllegalArgumentException("toolgate.auth.oidc.audience must be set with an issuer: it is "
+                        + "toolgate's client id at the identity provider, so tokens for other apps are refused");
+            }
+        }
+
+        public boolean enabled() {
+            return issuer != null;
+        }
+
+        public boolean rolesFromGroups() {
+            return !adminGroups.isEmpty() || !approverGroups.isEmpty() || !viewerGroups.isEmpty();
+        }
+
+        private static List<String> clean(List<String> groups) {
+            return groups == null ? List.of() : groups.stream().filter(g -> g != null && !g.isBlank()).map(String::strip).toList();
         }
     }
 
@@ -293,12 +356,20 @@ public record ToolgateProperties(
      * Data provenance and the Rule of Two. {@code labels} says which tools return untrusted or
      * private data and which send data out; {@code approvalTtl} is how long a held call waits for a
      * person, and how long an approval stays usable; sessions idle longer than
-     * {@code sessionIdleTimeout} are forgotten.
+     * {@code sessionIdleTimeout} are forgotten. {@code allowSelfApproval} (off by default) lets the
+     * owner of an agent approve that agent's held calls.
      */
     public record Policy(PolicyMode ruleOfTwo, Duration approvalTtl, Duration sessionIdleTimeout,
-                         @Valid List<LabelRule> labels) {
+                         @Valid List<LabelRule> labels, Boolean allowSelfApproval) {
 
+        public Policy(PolicyMode ruleOfTwo, Duration approvalTtl, Duration sessionIdleTimeout, List<LabelRule> labels) {
+            this(ruleOfTwo, approvalTtl, sessionIdleTimeout, labels, null);
+        }
+
+        @ConstructorBinding
         public Policy {
+            // Separation of duties: by default nobody approves a call made by an agent they own.
+            allowSelfApproval = allowSelfApproval != null && allowSelfApproval;
             ruleOfTwo = ruleOfTwo == null ? PolicyMode.STRICT : ruleOfTwo;
             approvalTtl = approvalTtl == null ? Duration.ofMinutes(15) : approvalTtl;
             sessionIdleTimeout = sessionIdleTimeout == null ? Duration.ofHours(1) : sessionIdleTimeout;

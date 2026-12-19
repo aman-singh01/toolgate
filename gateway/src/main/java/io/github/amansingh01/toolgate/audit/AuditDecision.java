@@ -48,5 +48,7 @@ public enum AuditDecision {
     /** An admin created an agent. */
     AGENT_CREATED,
     /** An admin changed an agent: its rules, owner or OAuth client, or disabled or enabled it. */
-    AGENT_CHANGED
+    AGENT_CHANGED,
+    /** Someone tried to approve a call made by an agent they own. */
+    SELF_APPROVAL_REFUSED
 }
