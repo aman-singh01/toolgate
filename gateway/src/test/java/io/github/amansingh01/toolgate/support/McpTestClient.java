@@ -18,6 +18,7 @@ public final class McpTestClient {
     private final HttpClient http = HttpClient.newHttpClient();
     private final String baseUrl;
     private final String agentSession;
+    private final String token;
 
     public McpTestClient(int port) {
         this(port, null);
@@ -25,8 +26,17 @@ public final class McpTestClient {
 
     /** Sends {@code X-Toolgate-Session} on every request, tying all upstreams into one session. */
     public McpTestClient(int port, String agentSession) {
+        this(port, agentSession, PostgresContainer.TEST_AGENT_TOKEN);
+    }
+
+    /**
+     * Signs in as the agent {@code token} belongs to (the bootstrap agent, which may use
+     * everything, unless given another); null sends no token.
+     */
+    public McpTestClient(int port, String agentSession, String token) {
         this.baseUrl = "http://localhost:" + port;
         this.agentSession = agentSession;
+        this.token = token;
     }
 
     public record Reply(int status, String sessionId, JsonNode body) {
@@ -89,8 +99,11 @@ public final class McpTestClient {
             HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(baseUrl + "/mcp/" + upstream))
                     .header("Content-Type", "application/json")
                     .header("Accept", "application/json, text/event-stream")
-                    .header("Authorization", "Bearer agent-token-that-must-not-leak")
                     .POST(HttpRequest.BodyPublishers.ofString(MAPPER.writeValueAsString(message)));
+            if (token != null) {
+                // toolgate must never pass the agent's own token on to the server.
+                request.header("Authorization", "Bearer " + token);
+            }
             if (session != null) {
                 request.header("Mcp-Session-Id", session);
             }

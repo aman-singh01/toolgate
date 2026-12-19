@@ -33,6 +33,7 @@ class OfficialSdkClientTest {
         registry.add("spring.datasource.username", postgres::getUsername);
         registry.add("spring.datasource.password", postgres::getPassword);
         registry.add("toolgate.auth.bootstrap-token", () -> PostgresContainer.TEST_ADMIN_TOKEN);
+        registry.add("toolgate.agents.bootstrap-token", () -> PostgresContainer.TEST_AGENT_TOKEN);
         registry.add("toolgate.secrets.master-key", () -> PostgresContainer.TEST_MASTER_KEY);
         registry.add("toolgate.pinning.mode", () -> "TRUST_ON_FIRST_USE");
         registry.add("toolgate.upstreams.sdk.url", UPSTREAM::url);
@@ -55,6 +56,7 @@ class OfficialSdkClientTest {
     void worksWithTheOfficialSdkClientAndBlocksARugPull() {
         var transport = HttpClientStreamableHttpTransport.builder("http://localhost:" + port)
                 .endpoint("/mcp/sdk")
+                .customizeRequest(r -> r.header("Authorization", "Bearer " + PostgresContainer.TEST_AGENT_TOKEN))
                 .build();
         try (McpSyncClient client = McpClient.sync(transport).requestTimeout(Duration.ofSeconds(10)).build()) {
             McpSchema.InitializeResult init = client.initialize();
@@ -80,6 +82,7 @@ class OfficialSdkClientTest {
         // Both ends on the official SDK: Streamable HTTP into toolgate, stdio out to a process it starts.
         var transport = HttpClientStreamableHttpTransport.builder("http://localhost:" + port)
                 .endpoint("/mcp/sdk-local")
+                .customizeRequest(r -> r.header("Authorization", "Bearer " + PostgresContainer.TEST_AGENT_TOKEN))
                 .build();
         try (McpSyncClient client = McpClient.sync(transport).requestTimeout(Duration.ofSeconds(20)).build()) {
             assertThat(client.initialize().serverInfo().name()).isEqualTo("sdk-stdio");

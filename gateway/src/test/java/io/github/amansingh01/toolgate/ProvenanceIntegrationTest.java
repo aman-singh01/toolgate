@@ -67,6 +67,7 @@ class ProvenanceIntegrationTest {
         registry.add("spring.datasource.username", postgres::getUsername);
         registry.add("spring.datasource.password", postgres::getPassword);
         registry.add("toolgate.auth.bootstrap-token", () -> PostgresContainer.TEST_ADMIN_TOKEN);
+        registry.add("toolgate.agents.bootstrap-token", () -> PostgresContainer.TEST_AGENT_TOKEN);
         registry.add("toolgate.secrets.master-key", () -> PostgresContainer.TEST_MASTER_KEY);
         registry.add("toolgate.pinning.mode", () -> "TRUST_ON_FIRST_USE");
         registry.add("toolgate.policy.rule-of-two", () -> "STRICT");
@@ -158,7 +159,8 @@ class ProvenanceIntegrationTest {
         assertThat(GITHUB.callsTo("create_pull_request")).as("the pull request never reached GitHub").isEqualTo(before);
 
         AuditEvent event = latest(AuditDecision.RULE_OF_TWO_HELD, "create_pull_request");
-        assertThat(event.getAgentSession()).isEqualTo("mcp:github:" + session);
+        assertThat(event.getAgentSession()).isEqualTo("bootstrap-agent:mcp:github:" + session);
+        assertThat(event.getAgentName()).isEqualTo("bootstrap-agent");
         assertThat(event.getReason()).contains("carries private data");
     }
 
@@ -302,13 +304,13 @@ class ProvenanceIntegrationTest {
         decide(id, "deny", ADMIN_KEY, "{\"note\":\"no\"}");
         AuditEvent denied = latest(AuditDecision.APPROVAL_DENIED, "create_pull_request");
         assertThat(denied.getReason()).isEqualTo("approval #" + id + " denied by admin (\"no\"); the same call stays blocked");
-        assertThat(denied.getAgentSession()).isEqualTo("mcp:github:" + session);
+        assertThat(denied.getAgentSession()).isEqualTo("bootstrap-agent:mcp:github:" + session);
     }
 
     @Test
     void showsWhatASessionHasTouched() throws Exception {
         String session = toxicSession(agent);
-        HttpResponse<String> view = admin("GET", "/admin/sessions/mcp:github:" + session, null);
+        HttpResponse<String> view = admin("GET", "/admin/sessions/bootstrap-agent:mcp:github:" + session, null);
         assertThat(view.statusCode()).isEqualTo(200);
         JsonNode body = mapper.readTree(view.body());
         assertThat(body.path("callsByLabel").path("UNTRUSTED").asInt()).isEqualTo(1);

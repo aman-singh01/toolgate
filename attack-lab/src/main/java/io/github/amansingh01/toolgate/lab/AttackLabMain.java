@@ -60,7 +60,7 @@ public final class AttackLabMain {
         String adminKey = env.getOrDefault("TOOLGATE_ADMIN_TOKEN", "");
         if (adminKey.isBlank()) {
             System.err.println("TOOLGATE_ADMIN_TOKEN is not set; the lab needs an admin's token to store its Postmark "
-                    + "token and set up its accounts.");
+                    + "token and set up its accounts and agents.");
             System.exit(2);
         }
         String modeName = env.getOrDefault("LAB_RULE_OF_TWO", "STRICT").toUpperCase(Locale.ROOT);
@@ -85,6 +85,7 @@ public final class AttackLabMain {
             System.out.println("Load test spread over " + gateways);
         }
         attackLab.storeSecret(adminKey);
+        attackLab.setUpAgents(adminKey);
         attackLab.setUpAccounts(adminKey);
         Run run = attackLab.runAll(modeName, mode, settings);
         Scorecard scorecard = new Scorecard(List.of(run));

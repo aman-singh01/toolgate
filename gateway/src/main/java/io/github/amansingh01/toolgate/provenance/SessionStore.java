@@ -33,6 +33,13 @@ public interface SessionStore {
     /** Live sessions, most recently active first. */
     List<SessionState.View> views();
 
+    /**
+     * Counts one event against {@code key} in the current fixed window of length {@code window}
+     * and returns how many have been counted in that window so far, this one included. Every
+     * instance sharing the store shares the count. Used for per-agent call limits.
+     */
+    long countInWindow(String key, java.time.Duration window);
+
     /** One session, as seen while it is locked. */
     interface LockedSession {
 

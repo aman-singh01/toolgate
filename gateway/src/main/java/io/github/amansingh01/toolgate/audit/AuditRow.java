@@ -8,7 +8,7 @@ import java.time.Instant;
  */
 record AuditRow(Instant occurredAt, String sessionId, String upstream, String method, String rpcId,
                 String toolName, AuditDecision decision, String reason, String arguments,
-                Integer upstreamStatus, Long durationMs, String agentSession, String actor) {
+                Integer upstreamStatus, Long durationMs, String agentSession, String actor, String agentName) {
 
     AuditRow {
         sessionId = cut(sessionId, 255);
@@ -19,6 +19,7 @@ record AuditRow(Instant occurredAt, String sessionId, String upstream, String me
         reason = reason == null ? "" : reason;
         agentSession = cut(agentSession, 255);
         actor = cut(actor, 64);
+        agentName = cut(agentName, 64);
     }
 
     private static String cut(String value, int max) {

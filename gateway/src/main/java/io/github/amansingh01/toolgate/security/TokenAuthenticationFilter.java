@@ -2,6 +2,9 @@ package io.github.amansingh01.toolgate.security;
 
 import io.github.amansingh01.toolgate.accounts.Account;
 import io.github.amansingh01.toolgate.accounts.AccountService;
+import io.github.amansingh01.toolgate.agents.AgentOAuth;
+import io.github.amansingh01.toolgate.agents.AgentPrincipal;
+import io.github.amansingh01.toolgate.agents.AgentService;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -12,15 +15,21 @@ import java.security.MessageDigest;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * Authenticates admin requests by {@code Authorization: Bearer <token>}. A personal token
- * ({@code tg_…}) is looked up by its hash and gets its account's role; a disabled account's token
- * is refused at once. The optional metrics key, compared in constant time, gets ROLE_METRICS,
- * which can only read the metrics endpoint.
+ * Signs requests in from {@code Authorization: Bearer <token>}:
+ * <ul>
+ *   <li>a person's token ({@code tg_…}) gets their account's role, for the admin API;</li>
+ *   <li>an agent's token ({@code tga_…}) gets ROLE_AGENT, for {@code /mcp} only;</li>
+ *   <li>a JWT access token, when OAuth for agents is configured, gets ROLE_AGENT if it is valid
+ *       and its client id belongs to an agent;</li>
+ *   <li>the optional metrics key, compared in constant time, gets ROLE_METRICS.</li>
+ * </ul>
+ * A disabled account's or agent's token is refused.
  */
 public class TokenAuthenticationFilter extends OncePerRequestFilter {
 
@@ -28,15 +37,21 @@ public class TokenAuthenticationFilter extends OncePerRequestFilter {
     public static final String LEGACY_HEADER = "X-Admin-Key";
     static final String LEGACY_ATTRIBUTE = TokenAuthenticationFilter.class.getName() + ".legacy";
     private static final String BEARER = "Bearer ";
+    private static final List<GrantedAuthority> AGENT = List.of(new SimpleGrantedAuthority("ROLE_AGENT"));
 
     private final AccountService accounts;
+    private final AgentService agents;
+    private final AgentOAuth agentOAuth;
     private final byte[] metricsKey;
 
-    public TokenAuthenticationFilter(AccountService accounts, String metricsKey) {
+    public TokenAuthenticationFilter(AccountService accounts, AgentService agents, AgentOAuth agentOAuth, String metricsKey) {
         this.accounts = accounts;
+        this.agents = agents;
+        this.agentOAuth = agentOAuth;
         this.metricsKey = metricsKey == null ? null : metricsKey.getBytes(StandardCharsets.UTF_8);
-        if (metricsKey != null && metricsKey.startsWith(AccountService.TOKEN_PREFIX)) {
-            throw new IllegalStateException("the metrics key must not look like a personal token (" + AccountService.TOKEN_PREFIX + "…)");
+        if (metricsKey != null && (metricsKey.startsWith(AccountService.TOKEN_PREFIX)
+                || metricsKey.startsWith(AgentService.TOKEN_PREFIX))) {
+            throw new IllegalStateException("the metrics key must not look like a person's or an agent's token");
         }
     }
 
@@ -49,8 +64,12 @@ public class TokenAuthenticationFilter extends OncePerRequestFilter {
             if (token.startsWith(AccountService.TOKEN_PREFIX)) {
                 Optional<Account> account = accounts.authenticate(token);
                 account.ifPresent(a -> authenticate(a.getUsername(), a.getRole().authorities()));
+            } else if (token.startsWith(AgentService.TOKEN_PREFIX)) {
+                agents.authenticate(token).ifPresent(TokenAuthenticationFilter::authenticateAgent);
             } else if (metricsKey != null && MessageDigest.isEqual(metricsKey, token.getBytes(StandardCharsets.UTF_8))) {
                 authenticate("metrics", List.of(new SimpleGrantedAuthority("ROLE_METRICS")));
+            } else if (looksLikeJwt(token) && agentOAuth.enabled()) {
+                agentOAuth.authenticate(token).ifPresent(TokenAuthenticationFilter::authenticateAgent);
             }
         } else if (request.getHeader(LEGACY_HEADER) != null) {
             request.setAttribute(LEGACY_ATTRIBUTE, Boolean.TRUE);
@@ -58,7 +77,16 @@ public class TokenAuthenticationFilter extends OncePerRequestFilter {
         chain.doFilter(request, response);
     }
 
-    private static void authenticate(String principal, List<? extends org.springframework.security.core.GrantedAuthority> authorities) {
+    static boolean looksLikeJwt(String token) {
+        return token.length() < 8192 && token.chars().filter(c -> c == '.').count() == 2;
+    }
+
+    private static void authenticateAgent(AgentPrincipal agent) {
+        var auth = new UsernamePasswordAuthenticationToken(agent, null, AGENT);
+        SecurityContextHolder.getContext().setAuthentication(auth);
+    }
+
+    private static void authenticate(String principal, List<? extends GrantedAuthority> authorities) {
         var auth = new UsernamePasswordAuthenticationToken(principal, null, authorities);
         SecurityContextHolder.getContext().setAuthentication(auth);
     }

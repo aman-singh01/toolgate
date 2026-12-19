@@ -102,7 +102,7 @@ class AuditWriterTest {
 
     private static AuditRow row(String session, Instant at) {
         return new AuditRow(at, session, "notes", "tools/call", "1", "search_notes", AuditDecision.CALL_ALLOWED,
-                "test", "{}", 200, 1L, session, null);
+                "test", "{}", 200, 1L, session, null, null);
     }
 
     private static int count(String session) {

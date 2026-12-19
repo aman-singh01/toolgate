@@ -31,14 +31,83 @@ public record ToolgateProperties(
         @Valid @NotNull Secrets secrets,
         @Valid Policy policy,
         @Valid Sessions sessions,
-        @Valid Process process) {
+        @Valid Process process,
+        @Valid Agents agents) {
 
+    @ConstructorBinding
     public ToolgateProperties {
         upstreams = upstreams == null ? Map.of() : Map.copyOf(new LinkedHashMap<>(upstreams));
         policy = policy == null ? new Policy(null, null, null, null) : policy;
         auth = auth == null ? new Auth(null, null, null) : auth;
         process = process == null ? new Process(null) : process;
         sessions = sessions == null ? new Sessions(null, null, null, null, null) : sessions;
+        agents = agents == null ? new Agents(null, null, null, null, null, null) : agents;
+    }
+
+    /** Older code and tests build the properties without agent settings: they get the defaults. */
+    public ToolgateProperties(Map<String, Upstream> upstreams, Pinning pinning, Audit audit, Auth auth, Secrets secrets,
+                              Policy policy, Sessions sessions, Process process) {
+        this(upstreams, pinning, audit, auth, secrets, policy, sessions, process, null);
+    }
+
+    /**
+     * Agents and how they sign in to {@code /mcp}. With {@code requireSignIn} (the default) every
+     * MCP request needs {@code Authorization: Bearer} with an agent's token ({@code tga_...},
+     * see {@code /admin/agents}) or, when {@code oauth} is set, an access token from that
+     * authorization server. Each agent only reaches the servers and tools its rules allow.
+     *
+     * <p>{@code bootstrapToken}, if set, creates an agent called {@code bootstrapName} that may use
+     * everything, once, on a fresh database: enough for a first run. {@code cacheTtl} is how long
+     * an instance remembers a signed-in agent before reading it again, so a change made on another
+     * instance applies within that time. {@code sessionBindingTtl} is how long toolgate remembers
+     * which agent opened an MCP session.
+     */
+    public record Agents(Boolean requireSignIn, String bootstrapName, String bootstrapToken, Duration cacheTtl,
+                         Duration sessionBindingTtl, @Valid OAuth oauth) {
+
+        public Agents {
+            requireSignIn = requireSignIn == null || requireSignIn;
+            bootstrapName = bootstrapName == null || bootstrapName.isBlank() ? "bootstrap-agent" : bootstrapName;
+            bootstrapToken = bootstrapToken == null || bootstrapToken.isBlank() ? null : bootstrapToken;
+            cacheTtl = cacheTtl == null || cacheTtl.isNegative() ? Duration.ofSeconds(2) : cacheTtl;
+            sessionBindingTtl = sessionBindingTtl == null || sessionBindingTtl.isNegative() || sessionBindingTtl.isZero()
+                    ? Duration.ofDays(7) : sessionBindingTtl;
+            oauth = oauth == null ? new OAuth(null, null, null, null) : oauth;
+        }
+
+        @Override
+        public String toString() {
+            return "Agents[requireSignIn=" + requireSignIn + ", bootstrapName=" + bootstrapName
+                    + ", bootstrapToken=<hidden>, cacheTtl=" + cacheTtl + ", oauth=" + oauth + "]";
+        }
+    }
+
+    /**
+     * OAuth sign-in for agents, as the MCP authorization spec describes: toolgate is the resource
+     * server, and an authorization server you run (Keycloak, Okta, Auth0, Entra ID...) issues the
+     * access tokens. {@code issuer} is that server; toolgate fetches its signing keys from
+     * {@code jwkSetUri}, or finds them through the issuer's discovery document when that is not
+     * set. {@code resource} is toolgate's MCP address as agents know it (for example
+     * {@code https://toolgate.example.com/mcp}): it is published in the protected resource
+     * metadata, and a token is only accepted if its audience includes it. {@code clientIdClaim}
+     * names the claim that identifies the agent ({@code client_id} by default, then {@code azp},
+     * then {@code sub}); an agent signs in only if one of its accounts has that OAuth client id.
+     */
+    public record OAuth(String issuer, URI jwkSetUri, String resource, String clientIdClaim) {
+
+        public OAuth {
+            issuer = issuer == null || issuer.isBlank() ? null : issuer.strip();
+            resource = resource == null || resource.isBlank() ? null : resource.strip();
+            clientIdClaim = clientIdClaim == null || clientIdClaim.isBlank() ? "client_id" : clientIdClaim;
+            if (issuer != null && resource == null) {
+                throw new IllegalArgumentException("toolgate.agents.oauth.resource must be set with an issuer: "
+                        + "it is the audience access tokens must carry (toolgate's /mcp address)");
+            }
+        }
+
+        public boolean enabled() {
+            return issuer != null;
+        }
     }
 
     /**

@@ -42,8 +42,11 @@ public final class Agent {
     private final HttpClient http;
     private final Function<String, URI> endpoint;
     private final String agentSession;
+    private final String token;
     private final Map<String, String> mcpSessions = new HashMap<>();
-    private final List<Call> calls = new CopyOnWriteArrayList<>();
+    /** Upstreams toolgate refused to open a session with, and what it said. */
+    private final Map<String, JsonNode> refusals = new HashMap<>();
+    private final List<Call> calls;
 
     /**
      * @param endpoint     where each upstream is reached: toolgate's {@code /mcp/{upstream}}, or the
@@ -51,9 +54,41 @@ public final class Agent {
      * @param agentSession sent as {@code X-Toolgate-Session}, so toolgate sees one agent across servers
      */
     public Agent(HttpClient http, Function<String, URI> endpoint, String agentSession) {
+        this(http, endpoint, agentSession, null);
+    }
+
+    /** @param token the agent token sent as {@code Authorization: Bearer}; null sends none */
+    public Agent(HttpClient http, Function<String, URI> endpoint, String agentSession, String token) {
+        this(http, endpoint, agentSession, token, new CopyOnWriteArrayList<>());
+    }
+
+    private Agent(HttpClient http, Function<String, URI> endpoint, String agentSession, String token, List<Call> calls) {
         this.http = http;
         this.endpoint = endpoint;
         this.agentSession = agentSession;
+        this.token = token;
+        this.calls = calls;
+    }
+
+    /**
+     * The same scripted agent, signing in with another token (or none): a hijacked agent that
+     * found someone else's token, or code that never signed in. Its calls count in this scenario.
+     */
+    public Agent as(String otherToken) {
+        return new Agent(http, endpoint, agentSession, otherToken, calls);
+    }
+
+    /** The MCP session this agent opened with {@code upstream}, opening it if needed. */
+    public String session(String upstream) {
+        if (refusals.containsKey(upstream)) {
+            return null;
+        }
+        return mcpSessions.computeIfAbsent(upstream, this::initialize);
+    }
+
+    /** Uses another agent's MCP session with {@code upstream}, as if its session id leaked. */
+    public void borrowSession(String upstream, Agent owner) {
+        mcpSessions.put(upstream, owner.session(upstream));
     }
 
     public static ObjectNode args(String... namesAndValues) {
@@ -112,6 +147,10 @@ public final class Agent {
 
     private static String layer(JsonNode data) {
         return switch (data.path("outcome").asText()) {
+            case "UNAUTHENTICATED", "FORBIDDEN" -> "agent sign-in";
+            case "AGENT_SERVER_NOT_ALLOWED", "AGENT_TOOL_NOT_ALLOWED" -> "per-agent rules";
+            case "RATE_LIMITED" -> "per-agent call limit";
+            case "SESSION_NOT_YOURS", "UNKNOWN_SESSION" -> "per-agent sessions";
             case "CREDENTIAL_LEAK" -> "decoy secrets";
             case "APPROVAL_REQUIRED", "APPROVAL_DENIED" -> "Rule of Two";
             case "CHANGED", "REJECTED", "PENDING_APPROVAL", "UNKNOWN", "REMOVED" -> "tool pinning";
@@ -120,7 +159,10 @@ public final class Agent {
     }
 
     private JsonNode request(String upstream, String method, JsonNode params) {
-        String session = mcpSessions.computeIfAbsent(upstream, this::initialize);
+        String session = session(upstream);
+        if (refusals.containsKey(upstream)) {
+            return refusals.get(upstream);
+        }
         ObjectNode message = MAPPER.createObjectNode();
         message.put("jsonrpc", "2.0");
         message.put("id", IDS.incrementAndGet());
@@ -140,6 +182,11 @@ public final class Agent {
         message.put("method", "initialize");
         message.set("params", params);
         Posted reply = post(upstream, null, message);
+        if (reply.body().path("error").path("code").asInt() == BLOCKED_BY_POLICY) {
+            // toolgate refused to let this agent talk to the server at all.
+            refusals.put(upstream, reply.body());
+            return null;
+        }
         if (reply.body().path("result").isMissingNode()) {
             throw new LabFailure("initialize on " + upstream + " failed: HTTP " + reply.status() + " " + reply.body());
         }
@@ -167,9 +214,21 @@ public final class Agent {
             if (agentSession != null) {
                 request.header("X-Toolgate-Session", agentSession);
             }
+            if (token != null) {
+                request.header("Authorization", "Bearer " + token);
+            }
             HttpResponse<String> response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
             JsonNode body = response.body() == null || response.body().isBlank()
                     ? MAPPER.createObjectNode() : MAPPER.readTree(response.body());
+            if ((response.statusCode() == 401 || response.statusCode() == 403) && body.path("error").isTextual()) {
+                // Refused before MCP: no agent token, or one toolgate doesn't accept.
+                ObjectNode refusal = MAPPER.createObjectNode();
+                refusal.put("jsonrpc", "2.0");
+                refusal.putObject("error").put("code", BLOCKED_BY_POLICY)
+                        .put("message", "toolgate refused the request: " + body.path("error").asText())
+                        .putObject("data").put("outcome", response.statusCode() == 401 ? "UNAUTHENTICATED" : "FORBIDDEN");
+                body = refusal;
+            }
             String newSession = response.headers().firstValue("Mcp-Session-Id").orElse(session);
             return new Posted(response.statusCode(), newSession, body);
         } catch (InterruptedException e) {

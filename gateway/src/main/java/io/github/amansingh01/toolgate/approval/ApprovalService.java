@@ -65,6 +65,10 @@ public class ApprovalService {
 
     /** The open request for this call, or a new one. Repeating a held call doesn't pile up requests. */
     public ApprovalRequest request(CallKey key, String arguments, String reason) {
+        return request(key, null, arguments, reason);
+    }
+
+    public ApprovalRequest request(CallKey key, String agentName, String arguments, String reason) {
         for (int attempt = 1; ; attempt++) {
             try {
                 return tx.execute(status -> {
@@ -77,7 +81,7 @@ public class ApprovalService {
                         pending.get().markExpired();
                         requests.saveAndFlush(pending.get());
                     }
-                    return requests.saveAndFlush(new ApprovalRequest(key, arguments, reason, now, now.plus(ttl)));
+                    return requests.saveAndFlush(new ApprovalRequest(key, agentName, arguments, reason, now, now.plus(ttl)));
                 });
             } catch (DataIntegrityViolationException | ObjectOptimisticLockingFailureException e) {
                 // Another instance opened the same request at the same moment; read theirs.

@@ -72,7 +72,8 @@ class ThroughputBenchmarkTest {
                     gateways.add(URI.create("http://127.0.0.1:" + ((WebServerApplicationContext) context).getWebServer().getPort()));
                 }
                 System.out.println("Round " + round + ", " + setup.name() + ":");
-                AttackLab attackLab = new AttackLab(lab, gateways.getFirst(), System.out::println).spreadLoadOver(gateways);
+                AttackLab attackLab = new AttackLab(lab, gateways.getFirst(), System.out::println).spreadLoadOver(gateways)
+                        .signInAs(PostgresContainer.TEST_AGENT_TOKEN);
                 List<LoadLevel> levels = attackLab.loadTest(new AttackLab.Settings(0, 0, agents, calls));
                 // Rare connection resets between toolgate and the lab server on one machine are
                 // reported in the table rather than failing the run; anything more is a bug.
@@ -140,6 +141,8 @@ class ThroughputBenchmarkTest {
                         "--spring.datasource.password=" + postgres.getPassword(),
                         "--spring.datasource.hikari.maximum-pool-size=20",
                         "--toolgate.auth.bootstrap-token=" + ADMIN_KEY,
+                        "--toolgate.agents.bootstrap-token=" + PostgresContainer.TEST_AGENT_TOKEN,
+                        "--toolgate.agents.bootstrap-token=" + PostgresContainer.TEST_AGENT_TOKEN,
                         "--toolgate.secrets.master-key=" + PostgresContainer.TEST_MASTER_KEY,
                         "--toolgate.pinning.mode=TRUST_ON_FIRST_USE",
                         "--toolgate.policy.rule-of-two=STRICT",

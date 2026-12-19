@@ -29,6 +29,17 @@ public final class Lab implements AutoCloseable {
     private volatile AdminApi admin;
     private volatile String viewerToken;
     private volatile String departedToken;
+    private volatile Map<String, String> agentTokens = Map.of();
+
+    /** The lab's agents in toolgate, each with its own rules (see {@code AttackLab.setUpAgents}). */
+    public static final String NOTES_READER = "notes-reader";
+    public static final String TRIAGE_BOT = "triage-bot";
+    public static final String BATCH_BOT = "batch-bot";
+    public static final String MAILER = "mailer";
+    public static final String INTRUDER = "intruder";
+    public static final String RETIRED = "retired";
+    /** How many calls a minute the batch bot may make. */
+    public static final int BATCH_BOT_LIMIT = 5;
 
     /** toolgate's admin API, as an agent that got hold of someone's token would call it. */
     @FunctionalInterface
@@ -81,6 +92,16 @@ public final class Lab implements AutoCloseable {
         this.admin = admin;
         this.viewerToken = viewerToken;
         this.departedToken = departedToken;
+    }
+
+    /** Records the tokens of the lab's agents in toolgate, by role. */
+    public void agentTokens(Map<String, String> tokens) {
+        this.agentTokens = Map.copyOf(tokens);
+    }
+
+    /** The token of one of the lab's agents, or null when the lab talks to the servers directly. */
+    public String agentTokenFor(String role) {
+        return agentTokens.get(role);
     }
 
     public String viewerToken() {

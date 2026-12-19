@@ -174,11 +174,11 @@ public class AccountService {
     }
 
     /** Enough of the token to tell two apart in a list, never enough to use. */
-    static String hint(String token) {
+    public static String hint(String token) {
         return token.substring(0, Math.min(token.length(), TOKEN_PREFIX.length() + 4)) + "…";
     }
 
-    static String hash(String token) {
+    public static String hash(String token) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(digest);

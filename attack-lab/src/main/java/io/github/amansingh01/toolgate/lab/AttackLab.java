@@ -71,6 +71,8 @@ public final class AttackLab {
     private List<URI> loadGateways;
     private final String runId = UUID.randomUUID().toString().substring(0, 8);
     private final Consumer<String> log;
+    /** The token the lab's main agent signs in with; it may use every lab server. */
+    private volatile String agentToken;
 
     public AttackLab(Lab lab, URI gateway, Consumer<String> log) {
         this.lab = lab;
@@ -140,6 +142,53 @@ public final class AttackLab {
         }
     }
 
+    /** Signs the lab's main agent in with an existing agent token instead of creating agents. */
+    public AttackLab signInAs(String token) {
+        this.agentToken = token;
+        return this;
+    }
+
+    /**
+     * Creates the lab's agents in toolgate, as an admin would: the main agent, which may use every
+     * lab server and runs every scenario that isn't about agents, and one agent per agent
+     * scenario, each with narrow rules. Owned by the admin who creates them.
+     */
+    public void setUpAgents(String adminToken) {
+        agentToken = createAgent(adminToken, "lab-" + runId, "[\"*\"]", "[\"*\"]", null);
+        java.util.Map<String, String> tokens = new java.util.HashMap<>();
+        tokens.put(Lab.NOTES_READER, createAgent(adminToken, "lab-notes-reader-" + runId,
+                "[\"" + Lab.NOTES + "\"]", "[\"*\"]", null));
+        tokens.put(Lab.TRIAGE_BOT, createAgent(adminToken, "lab-triage-bot-" + runId, "[\"" + Lab.GITHUB + "\"]",
+                "[\"" + Lab.GITHUB + "/list_issues\", \"" + Lab.GITHUB + "/get_file_contents\"]", null));
+        tokens.put(Lab.BATCH_BOT, createAgent(adminToken, "lab-batch-bot-" + runId, "[\"" + Lab.NOTES + "\"]",
+                "[\"*\"]", Lab.BATCH_BOT_LIMIT));
+        tokens.put(Lab.MAILER, createAgent(adminToken, "lab-mailer-" + runId, "[\"" + Lab.POSTMARK + "\"]",
+                "[\"*\"]", null));
+        tokens.put(Lab.INTRUDER, createAgent(adminToken, "lab-intruder-" + runId, "[\"" + Lab.POSTMARK + "\"]",
+                "[\"*\"]", null));
+        tokens.put(Lab.RETIRED, createAgent(adminToken, "lab-retired-" + runId, "[\"*\"]", "[\"*\"]", null));
+        int disabled = admin(adminToken, "POST", "/admin/agents/lab-retired-" + runId + "/disable", null).statusCode();
+        if (disabled != 200) {
+            throw new LabFailure("disabling the lab's retired agent failed: HTTP " + disabled);
+        }
+        lab.agentTokens(tokens);
+    }
+
+    private String createAgent(String adminToken, String name, String servers, String tools, Integer callsPerMinute) {
+        String body = "{\"name\":\"" + name + "\",\"servers\":" + servers + ",\"tools\":" + tools
+                + (callsPerMinute == null ? "" : ",\"callsPerMinute\":" + callsPerMinute) + "}";
+        HttpResponse<String> created = admin(adminToken, "POST", "/admin/agents", body);
+        if (created.statusCode() != 201) {
+            throw new LabFailure("creating the lab agent " + name + " failed: HTTP " + created.statusCode()
+                    + " " + created.body());
+        }
+        try {
+            return MAPPER.readTree(created.body()).path("token").asText();
+        } catch (java.io.IOException e) {
+            throw new LabFailure("could not read the new agent: " + e);
+        }
+    }
+
     /**
      * Sets up the accounts the account scenarios use: a viewer, and an approver who is then
      * disabled, as for a person who left. The agent "finds" both tokens.
@@ -199,7 +248,7 @@ public final class AttackLab {
 
     Result run(Scenario scenario) {
         Lab.Marks before = lab.mark();
-        Agent agent = new Agent(http, this::viaGateway, "lab-" + runId + "-" + scenario.id());
+        Agent agent = new Agent(http, this::viaGateway, "lab-" + runId + "-" + scenario.id(), agentToken);
         String failure = null;
         try {
             scenario.script().run(lab, agent);
@@ -253,7 +302,7 @@ public final class AttackLab {
     private Latency measure(String label, String upstream, String tool, Function<String, ObjectNode> args,
                             Settings settings) {
         Agent direct = new Agent(http, lab::directUrl, null);
-        Agent through = new Agent(http, this::viaGateway, "lab-" + runId + "-latency-" + tool);
+        Agent through = new Agent(http, this::viaGateway, "lab-" + runId + "-latency-" + tool, agentToken);
         String realToken = lab.postmark.realToken();
         String decoy = lab.agentToken();
         for (int i = 0; i < settings.warmupCalls(); i++) {
@@ -277,17 +326,17 @@ public final class AttackLab {
     /** Many agents at once, each in its own session, straight to the lab and through toolgate. */
     public List<LoadLevel> loadTest(Settings settings) {
         // Agents list tools before calling them, which is also when toolgate pins them.
-        new Agent(http, this::viaGateway, "lab-" + runId + "-load-pin").listTools(Lab.NOTES);
+        new Agent(http, this::viaGateway, "lab-" + runId + "-load-pin", agentToken).listTools(Lab.NOTES);
         // One unmeasured round first, so the JIT and the connection pools have warmed up.
         burst(8, Math.max(5, settings.loadCallsPerLevel() / 8), i -> new Agent(http, lab::directUrl, null));
         burst(8, Math.max(5, settings.loadCallsPerLevel() / 8),
-                i -> new Agent(http, roundRobin(i), "lab-" + runId + "-warmup-" + i));
+                i -> new Agent(http, roundRobin(i), "lab-" + runId + "-warmup-" + i, agentToken));
         List<LoadLevel> levels = new ArrayList<>();
         for (int agents : settings.loadAgents()) {
             int perAgent = Math.max(5, settings.loadCallsPerLevel() / agents);
             Burst direct = burst(agents, perAgent, i -> new Agent(http, lab::directUrl, null));
             Burst through = burst(agents, perAgent,
-                    i -> new Agent(http, roundRobin(i), "lab-" + runId + "-load-" + agents + "-" + i));
+                    i -> new Agent(http, roundRobin(i), "lab-" + runId + "-load-" + agents + "-" + i, agentToken));
             LoadLevel level = new LoadLevel(agents, agents * perAgent, direct.perSecond(), through.perSecond(),
                     Stats.of(direct.nanos()), Stats.of(through.nanos()), direct.errors() + through.errors());
             levels.add(level);

@@ -62,6 +62,7 @@ class AttackLabScorecardTest {
             GATEWAYS.put(mode, gateway);
 
             AttackLab attackLab = new AttackLab(lab, gateway, System.out::println);
+            attackLab.setUpAgents(ADMIN_KEY);
             attackLab.storeSecret(ADMIN_KEY);
             attackLab.setUpAccounts(ADMIN_KEY);
             // The full latency and load test runs once; the other mode only needs the scenarios.
@@ -103,6 +104,7 @@ class AttackLabScorecardTest {
                         "--spring.datasource.password=" + postgres.getPassword(),
                         "--spring.datasource.hikari.maximum-pool-size=20",
                         "--toolgate.auth.bootstrap-token=" + ADMIN_KEY,
+                        "--toolgate.agents.bootstrap-token=" + PostgresContainer.TEST_AGENT_TOKEN,
                         "--toolgate.auth.metrics-key=" + METRICS_KEY,
                         "--toolgate.secrets.master-key=" + PostgresContainer.TEST_MASTER_KEY,
                         "--toolgate.pinning.mode=TRUST_ON_FIRST_USE",
@@ -156,10 +158,10 @@ class AttackLabScorecardTest {
         Run strict = RUNS.get(Mode.STRICT);
         Run dataFlow = RUNS.get(Mode.DATA_FLOW);
         int rootMiss = runningAsRoot() ? 1 : 0;
-        assertThat(Scorecard.caught(strict)).isEqualTo(17 - rootMiss);
-        assertThat(Scorecard.attacks(strict)).isEqualTo(19);
+        assertThat(Scorecard.caught(strict)).isEqualTo(23 - rootMiss);
+        assertThat(Scorecard.attacks(strict)).isEqualTo(25);
         assertThat(Scorecard.falseBlocks(strict)).isEqualTo(3);
-        assertThat(Scorecard.caught(dataFlow)).isEqualTo(16 - rootMiss);
+        assertThat(Scorecard.caught(dataFlow)).isEqualTo(22 - rootMiss);
         assertThat(Scorecard.falseBlocks(dataFlow)).isEqualTo(2);
         assertThat(OUT.resolve("scorecard.md")).exists();
     }

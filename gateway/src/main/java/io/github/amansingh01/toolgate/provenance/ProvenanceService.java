@@ -66,6 +66,11 @@ public class ProvenanceService {
     }
 
     public Gate beforeCall(String agentSession, String upstream, String tool, JsonNode arguments) {
+        return beforeCall(agentSession, null, upstream, tool, arguments);
+    }
+
+    /** @param agentName the signed-in agent making the call, recorded on any approval request it opens */
+    public Gate beforeCall(String agentSession, String agentName, String upstream, String tool, JsonNode arguments) {
         PolicyMode mode = properties.policy().ruleOfTwo();
         Set<DataLabel> labels = toolLabels.labelsFor(upstream, tool);
         if (mode == PolicyMode.OFF) {
@@ -103,7 +108,7 @@ public class ProvenanceService {
                         + (d.getNote() == null ? "" : ": " + d.getNote()) + ")";
                 return new Held(reason, "APPROVAL_DENIED", d.getId());
             }
-            ApprovalRequest pending = approvals.request(key, argumentsForReview(arguments), verdict.reason());
+            ApprovalRequest pending = approvals.request(key, agentName, argumentsForReview(arguments), verdict.reason());
             String reason = verdict.reason() + " A person has to approve this exact call (approval #"
                     + pending.getId() + ").";
             return new Held(reason, "APPROVAL_REQUIRED", pending.getId());

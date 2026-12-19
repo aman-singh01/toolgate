@@ -14,6 +14,9 @@ public final class PostgresContainer {
      */
     public static final String TEST_ADMIN_TOKEN = "tg_test-bootstrap-admin-token-0123456789abcdef";
 
+    /** The bootstrap agent's token, shared by every context for the same reason. It may use everything. */
+    public static final String TEST_AGENT_TOKEN = "tga_test-bootstrap-agent-token-0123456789abcdef";
+
     /**
      * Spring keeps every test context it has started, each with its own connection pool, so the
      * default of 100 connections runs out once enough test classes have run.

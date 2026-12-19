@@ -77,6 +77,28 @@ toolgate:
     # Optional key that can only read /actuator/prometheus, sent as "Authorization: Bearer <key>".
     # An admin's token works there too.
     metrics-key: ${TOOLGATE_METRICS_KEY:}
+  agents:
+    # Every MCP request must say which agent it is: Authorization: Bearer <agent token> (tga_...)
+    # or an OAuth access token (below). Each agent has an owner and its own rules: which servers and
+    # tools it may use and how many calls a minute. Create them with POST /admin/agents.
+    require-sign-in: ${TOOLGATE_AGENTS_REQUIRE_SIGN_IN:true}
+    # Optional: on a fresh database, creates one agent that may use everything, owned by the
+    # bootstrap admin. Fine for a first run; give each real agent its own account and rules.
+    # Generate: echo tga_$(openssl rand -hex 24)
+    bootstrap-name: ${TOOLGATE_AGENT_BOOTSTRAP_NAME:bootstrap-agent}
+    bootstrap-token: ${TOOLGATE_AGENT_BOOTSTRAP_TOKEN:}
+    # How long an instance remembers a signed-in agent; a change made on another instance applies
+    # within this time.
+    cache-ttl: 2s
+    session-binding-ttl: 7d
+    oauth:
+      # Optional. The authorization server that issues agents' access tokens (Keycloak, Okta,
+      # Auth0, Entra ID...), and toolgate's MCP address as agents know it, which tokens must name
+      # as their audience. An agent signs in if its account's oauthClientId matches the token.
+      issuer: ${TOOLGATE_AGENTS_OAUTH_ISSUER:}
+      jwk-set-uri: ${TOOLGATE_AGENTS_OAUTH_JWK_SET_URI:}
+      resource: ${TOOLGATE_AGENTS_OAUTH_RESOURCE:}
+      client-id-claim: client_id
   policy:
     # STRICT: hold any call that would give one session untrusted input, private data and a way
     #         to send data out (the Rule of Two).

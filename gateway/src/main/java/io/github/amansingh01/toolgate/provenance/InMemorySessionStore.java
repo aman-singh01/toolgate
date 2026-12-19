@@ -106,6 +106,23 @@ public class InMemorySessionStore implements SessionStore {
     void sweep() {
         Instant cutoff = clock.instant().minus(idleTimeout);
         sessions.values().removeIf(s -> s.lastSeen().isBefore(cutoff));
+        long now = clock.millis();
+        // Windows are at most a few minutes long; anything older than an hour is finished.
+        windows.values().removeIf(w -> w.start() < now - 3_600_000L);
+    }
+
+    private record Window(long start, long count) {
+    }
+
+    private final ConcurrentMap<String, Window> windows = new ConcurrentHashMap<>();
+
+    @Override
+    public long countInWindow(String key, Duration window) {
+        long length = Math.max(1, window.toMillis());
+        long start = clock.millis() / length * length;
+        Window updated = windows.compute(key, (k, w) -> w == null || w.start() != start
+                ? new Window(start, 1) : new Window(start, w.count() + 1));
+        return updated.count();
     }
 
     @PreDestroy

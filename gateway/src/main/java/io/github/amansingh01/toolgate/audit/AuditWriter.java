@@ -52,8 +52,8 @@ public class AuditWriter {
     private static final Logger log = LoggerFactory.getLogger(AuditWriter.class);
 
     static final String INSERT = "INSERT INTO audit_event (occurred_at, session_id, upstream, method, rpc_id, "
-            + "tool_name, decision, reason, arguments, upstream_status, duration_ms, agent_session, actor) "
-            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+            + "tool_name, decision, reason, arguments, upstream_status, duration_ms, agent_session, actor, agent_name) "
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     private record Pending(AuditRow row, long seq, long enqueuedNanos) {
     }
@@ -357,6 +357,7 @@ public class AuditWriter {
         }
         ps.setString(12, row.agentSession());
         ps.setString(13, row.actor());
+        ps.setString(14, row.agentName());
     }
 
     /** Writes everything still queued before the database connection pool closes. */

@@ -305,9 +305,10 @@ The compose file ships a demo master key and a demo token for the first admin. U
 export TOOLGATE_BOOTSTRAP_TOKEN=tg_$(openssl rand -hex 24)   # the first admin's token, used once on a fresh database
 export TOOLGATE_MASTER_KEY=$(openssl rand -base64 32)        # 32 bytes, encrypts stored secrets
 export TOOLGATE_METRICS_KEY=$(openssl rand -hex 24)          # optional: can only read /actuator/prometheus
+export TOOLGATE_AGENT_BOOTSTRAP_TOKEN=tga_$(openssl rand -hex 24)   # optional: one first agent that may use everything
 ```
 
-Everyone else gets their own account from an admin (see [Accounts](#accounts)).
+Everyone else gets their own account from an admin (see [Accounts](#accounts)), and every agent gets its own agent account with its own rules (see [Agents](#agents)).
 
 To build and test without Docker Compose (Testcontainers still needs Docker):
 
@@ -317,7 +318,7 @@ mvn verify
 
 ## Point your own agent at it
 
-toolgate speaks MCP's Streamable HTTP transport. Each upstream server gets its own URL, `http://localhost:8080/mcp/{name}`, so you swap the server URL in your agent's MCP config for toolgate's.
+toolgate speaks MCP's Streamable HTTP transport. Each upstream server gets its own URL, `http://localhost:8080/mcp/{name}`, so you swap the server URL in your agent's MCP config for toolgate's, and give the agent its toolgate token as `Authorization: Bearer tga_…` (see [Agents](#agents)). Since v0.4 a request without one gets `401`.
 
 Upstreams live in [`application.yml`](gateway/src/main/resources/application.yml):
 
@@ -462,6 +463,44 @@ curl -H "Authorization: Bearer $TOOLGATE_BOOTSTRAP_TOKEN" -H 'Content-Type: appl
 - **Always an admin.** The last enabled admin can't be disabled or demoted (`409`).
 - **The first admin.** On a fresh database toolgate creates the account `admin` (or `TOOLGATE_BOOTSTRAP_USERNAME`) with `TOOLGATE_BOOTSTRAP_TOKEN`. Once it exists the setting is ignored, so issue yourself a new token and drop it from the environment. Several instances starting at once create it once.
 - **From v0.2.** `TOOLGATE_ADMIN_KEY` and `TOOLGATE_APPROVER_KEY` are no longer read (toolgate logs a warning if they are set), and a request that still sends `X-Admin-Key` gets a `401` saying what replaced it. The metrics key stays, since Prometheus is not a person.
+
+## Agents
+
+Since v0.4 every agent signs in, and each agent gets only what its rules allow. Before, anyone who could reach `/mcp` could use every server behind it.
+
+```bash
+curl -H "Authorization: Bearer $TOOLGATE_BOOTSTRAP_TOKEN" -H 'Content-Type: application/json' \
+  -X POST http://localhost:8080/admin/agents -d '{
+    "name": "triage-bot", "owner": "priya",
+    "servers": ["github"],
+    "tools": ["github/list_issues", "github/get_file_contents"],
+    "callsPerMinute": 60 }'
+# -> {"agent":{"name":"triage-bot","owner":"priya","servers":["github"],…,"tokenHint":"tga_Qe7m…"},"token":"tga_Qe7m…"}
+```
+
+- **Rules.** `servers` names the upstreams the agent may reach (`*` for all). `tools` lists the tools it may see and call as `server/tool` patterns where `*` matches anything (`*`, `notes/*`, `github/list_*`); it defaults to every tool on its servers. `callsPerMinute` caps its tool calls across all servers. Anything else is refused with a JSON-RPC error saying why, and recorded in the audit log as `AGENT_REFUSED`. `tools/list` replies only show the tools the agent may call.
+- **An owner.** Every agent belongs to a person with a toolgate account, the one to ask when it misbehaves.
+- **Tokens.** `tga_` and 43 random characters, shown once and stored only as their SHA-256, like people's tokens. `POST /admin/agents/{name}/token` replaces it; `/disable` locks the agent out. toolgate never passes the agent's token on to a server. A person's token doesn't work on `/mcp`, and an agent's doesn't work on the admin API.
+- **Sessions belong to their agent.** toolgate records which agent opened each MCP session, so another agent that learns the `Mcp-Session-Id` gets `403`. `X-Toolgate-Session` is kept apart per agent too: two agents sending the same value get two sessions, so one can't use the other's approvals. Session keys in the admin API and the audit log start with the agent's name (`triage-bot:run-42`).
+- **Call limits.** Counted per agent in one-minute windows, in Redis when instances share it, so every instance shares the count.
+- **Who did what.** Every audit row of agent traffic has `agentName`; filter with `GET /admin/audit?agent=triage-bot`. Held calls show the agent too.
+- **Changes.** `PUT /admin/agents/{name}` changes rules, owner or OAuth client id; what you leave out stays (`"callsPerMinute": 0` removes the limit). A change applies at once on the instance that made it and within `toolgate.agents.cache-ttl` (2 s) on the others.
+- **A first agent.** `TOOLGATE_AGENT_BOOTSTRAP_TOKEN` creates `bootstrap-agent`, owned by the first admin, which may use everything: handy for a first run, not for production. The demo stack sets one.
+- **Turning it off.** `toolgate.agents.require-sign-in: false` brings back anonymous `/mcp`, without per-agent rules; toolgate logs a warning.
+
+### OAuth sign-in for agents
+
+toolgate can also take OAuth access tokens, as the [MCP authorization spec](https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization) describes: toolgate is the resource server, and an authorization server you already run (Keycloak, Okta, Auth0, Entra ID; Keycloak is free and runs in Docker) issues the tokens, usually with the client credentials grant.
+
+```yaml
+toolgate:
+  agents:
+    oauth:
+      issuer: https://keycloak.example.com/realms/agents
+      resource: https://toolgate.example.com/mcp      # the audience tokens must carry
+```
+
+Give the agent account an `oauthClientId` (and `"token": false` if it should have no toolgate token). toolgate checks the signature against the issuer's published keys, the issuer, the expiry, and that the audience includes `resource`, so a token minted for another service is refused. The client id comes from `client_id`, then `azp`, then `sub`. A `401` from `/mcp` carries `WWW-Authenticate: Bearer resource_metadata="…/.well-known/oauth-protected-resource/mcp"`, and that document names the issuer, so an MCP client that supports OAuth finds it on its own.
 
 ## Throughput and several instances
 

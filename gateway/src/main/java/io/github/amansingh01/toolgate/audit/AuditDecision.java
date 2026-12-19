@@ -41,6 +41,12 @@ public enum AuditDecision {
     ACCOUNT_CREATED,
     /** An admin changed an account: disabled, enabled, or a new role. */
     ACCOUNT_CHANGED,
-    /** A new token was issued for an account; the old one stopped working. */
-    TOKEN_ISSUED
+    /** A new token was issued for an account or an agent; the old one stopped working. */
+    TOKEN_ISSUED,
+    /** An agent's request refused by its rules: a server or tool it may not use, its call limit, or someone else's session. */
+    AGENT_REFUSED,
+    /** An admin created an agent. */
+    AGENT_CREATED,
+    /** An admin changed an agent: its rules, owner or OAuth client, or disabled or enabled it. */
+    AGENT_CHANGED
 }

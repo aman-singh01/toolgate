@@ -56,12 +56,15 @@ public class AuditEvent {
 
     private String actor;
 
+    @Column(name = "agent_name")
+    private String agentName;
+
     protected AuditEvent() {
     }
 
     AuditEvent(Instant occurredAt, String sessionId, String upstream, String method, String rpcId,
                String toolName, AuditDecision decision, String reason, String arguments,
-               Integer upstreamStatus, Long durationMs, String agentSession, String actor) {
+               Integer upstreamStatus, Long durationMs, String agentSession, String actor, String agentName) {
         this.occurredAt = occurredAt;
         this.sessionId = sessionId;
         this.upstream = upstream;
@@ -75,6 +78,7 @@ public class AuditEvent {
         this.durationMs = durationMs;
         this.agentSession = agentSession;
         this.actor = actor;
+        this.agentName = agentName;
     }
 
     public Long getId() {
@@ -131,5 +135,10 @@ public class AuditEvent {
 
     public String getActor() {
         return actor;
+    }
+
+    /** The signed-in agent that sent the message, for agent traffic. */
+    public String getAgentName() {
+        return agentName;
     }
 }

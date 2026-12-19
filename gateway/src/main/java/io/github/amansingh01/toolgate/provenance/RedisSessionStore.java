@@ -154,7 +154,7 @@ public class RedisSessionStore implements SessionStore, HealthIndicator {
                 .build());
         this.connection = connect(client, config.redisUrl());
         this.redis = connection.sync();
-        for (String script : List.of(ACQUIRE, COMMIT, RELEASE, ADD_SOURCES, VIEW)) {
+        for (String script : List.of(ACQUIRE, COMMIT, RELEASE, ADD_SOURCES, VIEW, COUNT)) {
             shas.put(script, redis.scriptLoad(script));
         }
     }
@@ -295,6 +295,24 @@ public class RedisSessionStore implements SessionStore, HealthIndicator {
                 read(keysFor(member)).ifPresent(out::add);
             }
             return out;
+        } catch (RedisException e) {
+            throw unavailable(e);
+        }
+    }
+
+    /** INCR, and give a new window's counter an expiry so it cleans itself up. */
+    private static final String COUNT = """
+            local n = redis.call('INCR', KEYS[1])
+            if n == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
+            return {n}
+            """;
+
+    @Override
+    public long countInWindow(String key, java.time.Duration window) {
+        long length = Math.max(1, window.toMillis());
+        long start = clock.millis() / length * length;
+        try {
+            return number(run(COUNT, List.of(prefix + "rate:{" + key + "}:" + start), Long.toString(length * 2)).get(0));
         } catch (RedisException e) {
             throw unavailable(e);
         }

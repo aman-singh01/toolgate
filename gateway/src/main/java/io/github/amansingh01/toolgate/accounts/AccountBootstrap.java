@@ -13,6 +13,7 @@ import org.springframework.stereotype.Component;
  * start when there are no accounts and no bootstrap token to make one.
  */
 @Component
+@org.springframework.core.annotation.Order(0)
 class AccountBootstrap implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(AccountBootstrap.class);

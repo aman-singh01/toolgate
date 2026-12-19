@@ -98,6 +98,7 @@ public class AdminController {
                                   @RequestParam(required = false) String tool,
                                   @RequestParam(required = false) AuditDecision decision,
                                   @RequestParam(required = false) String actor,
+                                  @RequestParam(required = false) String agent,
                                   @RequestParam(defaultValue = "0") int page,
                                   @RequestParam(defaultValue = "50") int size) {
         // Decisions are stored in batches; wait for this instance's queue so the page is current.
@@ -121,6 +122,9 @@ public class AdminController {
             }
             if (actor != null) {
                 where.add(cb.equal(root.get("actor"), actor));
+            }
+            if (agent != null) {
+                where.add(cb.equal(root.get("agentName"), agent));
             }
             return cb.and(where.toArray(Predicate[]::new));
         };

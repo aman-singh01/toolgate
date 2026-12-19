@@ -44,13 +44,13 @@ public class ApprovalAdminController {
     public record Decision(String note) {
     }
 
-    public record ApprovalView(long id, String session, String upstream, String tool, String reason,
+    public record ApprovalView(long id, String session, String agent, String upstream, String tool, String reason,
                                String arguments, String argumentsHash, ApprovalStatus status,
                                Instant requestedAt, Instant expiresAt, Instant decidedAt, String decidedBy,
                                String note, Instant usedAt) {
 
         static ApprovalView of(ApprovalRequest r) {
-            return new ApprovalView(r.getId(), r.getAgentSession(), r.getUpstream(), r.getToolName(), r.getReason(),
+            return new ApprovalView(r.getId(), r.getAgentSession(), r.getAgentName(), r.getUpstream(), r.getToolName(), r.getReason(),
                     r.getArguments(), r.getArgumentsHash(), r.getStatus(), r.getRequestedAt(), r.getExpiresAt(),
                     r.getDecidedAt(), r.getDecidedBy(), r.getNote(), r.getUsedAt());
         }
@@ -91,7 +91,7 @@ public class ApprovalAdminController {
 
     private static AuditEntry entry(ApprovalRequest request, AuditDecision decision, String reason) {
         return AuditEntry.of(request.getUpstream(), decision, reason)
-                .agent(request.getAgentSession()).tool(request.getToolName());
+                .agent(request.getAgentSession()).agentName(request.getAgentName()).tool(request.getToolName());
     }
 
     private static String note(Decision decision) {

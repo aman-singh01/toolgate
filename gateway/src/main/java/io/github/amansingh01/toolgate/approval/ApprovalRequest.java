@@ -23,6 +23,10 @@ public class ApprovalRequest {
     @Column(name = "agent_session", nullable = false)
     private String agentSession;
 
+    /** The signed-in agent whose call was held; null for calls made without agent sign-in. */
+    @Column(name = "agent_name")
+    private String agentName;
+
     @Column(nullable = false)
     private String upstream;
 
@@ -65,8 +69,9 @@ public class ApprovalRequest {
     protected ApprovalRequest() {
     }
 
-    ApprovalRequest(CallKey key, String arguments, String reason, Instant now, Instant expiresAt) {
+    ApprovalRequest(CallKey key, String agentName, String arguments, String reason, Instant now, Instant expiresAt) {
         this.agentSession = key.agentSession();
+        this.agentName = agentName;
         this.upstream = key.upstream();
         this.toolName = key.toolName();
         this.argumentsHash = key.argumentsHash();
@@ -152,5 +157,9 @@ public class ApprovalRequest {
 
     public Instant getUsedAt() {
         return usedAt;
+    }
+
+    public String getAgentName() {
+        return agentName;
     }
 }

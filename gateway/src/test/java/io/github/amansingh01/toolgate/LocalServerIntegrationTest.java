@@ -68,6 +68,7 @@ class LocalServerIntegrationTest {
         registry.add("spring.datasource.username", postgres::getUsername);
         registry.add("spring.datasource.password", postgres::getPassword);
         registry.add("toolgate.auth.bootstrap-token", () -> PostgresContainer.TEST_ADMIN_TOKEN);
+        registry.add("toolgate.agents.bootstrap-token", () -> PostgresContainer.TEST_AGENT_TOKEN);
         registry.add("toolgate.secrets.master-key", () -> PostgresContainer.TEST_MASTER_KEY);
         registry.add("toolgate.pinning.mode", () -> "TRUST_ON_FIRST_USE");
         registry.add("toolgate.pinning.recheck-max-age", () -> "60s");
@@ -207,7 +208,9 @@ class LocalServerIntegrationTest {
         String other = agent.initialize("local");
         int before = localServers.running();
         HttpResponse<Void> closed = http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/mcp/local"))
-                .header("Mcp-Session-Id", other).DELETE().build(), HttpResponse.BodyHandlers.discarding());
+                .header("Mcp-Session-Id", other)
+                .header("Authorization", "Bearer " + PostgresContainer.TEST_AGENT_TOKEN)
+                .DELETE().build(), HttpResponse.BodyHandlers.discarding());
         assertThat(closed.statusCode()).isEqualTo(204);
         assertThat(localServers.running()).isEqualTo(before - 1);
         assertThat(agent.listTools("local", other).status()).isEqualTo(404);

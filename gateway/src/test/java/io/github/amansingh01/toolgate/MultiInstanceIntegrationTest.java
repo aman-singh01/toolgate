@@ -80,6 +80,7 @@ class MultiInstanceIntegrationTest {
         properties.put("spring.datasource.username", postgres.getUsername());
         properties.put("spring.datasource.password", postgres.getPassword());
         properties.put("toolgate.auth.bootstrap-token", PostgresContainer.TEST_ADMIN_TOKEN);
+        properties.put("toolgate.agents.bootstrap-token", PostgresContainer.TEST_AGENT_TOKEN);
         properties.put("toolgate.secrets.master-key", PostgresContainer.TEST_MASTER_KEY);
         properties.put("toolgate.pinning.mode", "TRUST_ON_FIRST_USE");
         properties.put("toolgate.policy.rule-of-two", "STRICT");
@@ -123,7 +124,7 @@ class MultiInstanceIntegrationTest {
         assertThat(GITHUB.callsTo("create_pull_request")).isEqualTo(before);
 
         for (int port : new int[] {firstPort, secondPort}) {
-            JsonNode view = mapper.readTree(admin(port, "/admin/sessions/" + session).body());
+            JsonNode view = mapper.readTree(admin(port, "/admin/sessions/bootstrap-agent:" + session).body());
             assertThat(view.path("calls").asInt()).isEqualTo(3);
             assertThat(view.path("callsByLabel").path("PRIVATE").asInt()).isEqualTo(1);
             assertThat(view.path("fingerprintedResults").asInt()).isEqualTo(2);
@@ -148,7 +149,7 @@ class MultiInstanceIntegrationTest {
                 assertAllowed(reply.get());
             }
         }
-        JsonNode view = mapper.readTree(admin(secondPort, "/admin/sessions/" + session).body());
+        JsonNode view = mapper.readTree(admin(secondPort, "/admin/sessions/bootstrap-agent:" + session).body());
         assertThat(view.path("calls").asInt()).as("no call lost to a race between instances").isEqualTo(calls);
         assertThat(view.path("callsByLabel").path("UNTRUSTED").asInt()).isEqualTo(calls);
         assertThat(view.path("evidence").path("UNTRUSTED").size()).isEqualTo(20);
