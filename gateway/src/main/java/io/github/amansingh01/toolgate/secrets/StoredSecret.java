@@ -42,8 +42,17 @@ public class StoredSecret {
     @Column(nullable = false)
     private byte[] nonce;
 
+    /** {@link SecretCipher#LEGACY} or {@link SecretCipher#ENVELOPE}. */
     @Column(name = "key_version", nullable = false)
     private int keyVersion;
+
+    /** The data key, wrapped by the key provider; null for legacy rows. */
+    @Column(name = "wrapped_key")
+    private String wrappedKey;
+
+    /** Which key wrapped it, such as local:3f9a1c2b4d5e6f70 or vault:toolgate. */
+    @Column(name = "key_ref")
+    private String keyRef;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
@@ -73,9 +82,7 @@ public class StoredSecret {
         this.upstream = upstream;
         this.allowedTools = allowedTools == null || allowedTools.isEmpty() ? null : String.join(",", allowedTools);
         this.decoy = decoy;
-        this.ciphertext = sealed.ciphertext();
-        this.nonce = sealed.nonce();
-        this.keyVersion = SecretCipher.KEY_VERSION;
+        reseal(sealed);
         this.status = SecretStatus.ACTIVE;
         this.createdAt = createdAt;
         this.createdBy = createdBy;
@@ -88,7 +95,20 @@ public class StoredSecret {
     }
 
     public SecretCipher.Sealed sealed() {
-        return new SecretCipher.Sealed(nonce, ciphertext);
+        return new SecretCipher.Sealed(nonce, ciphertext, keyVersion, wrappedKey, keyRef);
+    }
+
+    /** Stores the secret in a new form, after a key rotation. The value and the decoy stay the same. */
+    public void reseal(SecretCipher.Sealed sealed) {
+        this.ciphertext = sealed.ciphertext();
+        this.nonce = sealed.nonce();
+        this.keyVersion = sealed.version();
+        this.wrappedKey = sealed.wrappedKey();
+        this.keyRef = sealed.keyRef();
+    }
+
+    public String getKeyRef() {
+        return keyRef;
     }
 
     public List<String> getAllowedTools() {

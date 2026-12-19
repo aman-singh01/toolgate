@@ -28,7 +28,7 @@ public record ToolgateProperties(
         @Valid @NotNull Pinning pinning,
         @Valid @NotNull Audit audit,
         @Valid Auth auth,
-        @Valid @NotNull Secrets secrets,
+        @Valid Secrets secrets,
         @Valid Policy policy,
         @Valid Sessions sessions,
         @Valid Process process,
@@ -42,6 +42,7 @@ public record ToolgateProperties(
         process = process == null ? new Process(null) : process;
         sessions = sessions == null ? new Sessions(null, null, null, null, null) : sessions;
         agents = agents == null ? new Agents(null, null, null, null, null, null, null) : agents;
+        secrets = secrets == null ? new Secrets(null, null) : secrets;
     }
 
     /** Older code and tests build the properties without agent settings: they get the defaults. */
@@ -341,14 +342,74 @@ public record ToolgateProperties(
     }
 
     /**
-     * The secret store. {@code masterKey} is a base64-encoded 256-bit AES key that encrypts every
-     * real credential at rest. {@code refreshInterval} is how often each instance reloads the store,
-     * so several toolgate instances behind a load balancer agree within that window.
+     * The secret store. Each stored credential is encrypted with its own data key, and the data
+     * key is kept only wrapped by the key {@code provider}:
+     * <ul>
+     *   <li>{@code LOCAL} (the default): toolgate's {@code masterKey}, a base64-encoded 256-bit AES
+     *       key. To rotate it, make the new key {@code masterKey}, list the old one in
+     *       {@code previousMasterKeys}, and call {@code POST /admin/secrets/rotate}.</li>
+     *   <li>{@code VAULT}: a key in HashiCorp Vault's Transit engine (or OpenBao's), which never
+     *       leaves Vault, so toolgate holds no master key. Rotate it in Vault, then call the same
+     *       endpoint. A {@code masterKey} set alongside lets rows made with it move to Vault.</li>
+     * </ul>
+     * {@code refreshInterval} is how often each instance reloads the store, so several toolgate
+     * instances behind a load balancer agree within that window; {@code dataKeyCache} is how long an
+     * unwrapped data key is kept in memory, so Vault isn't asked on every reload.
      */
-    public record Secrets(@NotBlank String masterKey, Duration refreshInterval) {
+    public record Secrets(String masterKey, Duration refreshInterval, KeyProviderType provider,
+                          List<String> previousMasterKeys, Duration dataKeyCache, @Valid Vault vault) {
 
+        @ConstructorBinding
         public Secrets {
+            masterKey = masterKey == null || masterKey.isBlank() ? null : masterKey;
             refreshInterval = refreshInterval == null ? Duration.ofSeconds(30) : refreshInterval;
+            provider = provider == null ? KeyProviderType.LOCAL : provider;
+            previousMasterKeys = previousMasterKeys == null ? List.of()
+                    : previousMasterKeys.stream().filter(k -> k != null && !k.isBlank()).toList();
+            dataKeyCache = dataKeyCache == null || dataKeyCache.isNegative() ? Duration.ofMinutes(5) : dataKeyCache;
+            vault = vault == null ? new Vault(null, null, null, null, null, null, null, null, null) : vault;
+        }
+
+        public Secrets(String masterKey, Duration refreshInterval) {
+            this(masterKey, refreshInterval, null, null, null, null);
+        }
+
+        @Override
+        public String toString() {
+            return "Secrets[masterKey=<hidden>, provider=" + provider + ", previousMasterKeys=" + previousMasterKeys.size()
+                    + ", refreshInterval=" + refreshInterval + ", vault=" + vault + "]";
+        }
+    }
+
+    public enum KeyProviderType {
+        LOCAL,
+        VAULT
+    }
+
+    /**
+     * HashiCorp Vault (or OpenBao) for {@code provider: VAULT}. toolgate signs in with {@code token},
+     * or with AppRole ({@code roleId} and {@code secretId}, at {@code approlePath}), and uses the
+     * Transit key {@code keyName} mounted at {@code transitPath}. It needs the encrypt, decrypt and
+     * rewrap permissions on that key and read on its metadata, nothing else.
+     */
+    public record Vault(URI address, String token, String roleId, String secretId, String approlePath,
+                        String transitPath, String keyName, String namespace, Duration timeout) {
+
+        public Vault {
+            token = token == null || token.isBlank() ? null : token;
+            roleId = roleId == null || roleId.isBlank() ? null : roleId;
+            secretId = secretId == null || secretId.isBlank() ? null : secretId;
+            approlePath = approlePath == null || approlePath.isBlank() ? "approle" : approlePath;
+            transitPath = transitPath == null || transitPath.isBlank() ? "transit" : transitPath;
+            keyName = keyName == null || keyName.isBlank() ? "toolgate" : keyName;
+            namespace = namespace == null || namespace.isBlank() ? null : namespace;
+            timeout = timeout == null ? Duration.ofSeconds(5) : timeout;
+        }
+
+        @Override
+        public String toString() {
+            return "Vault[address=" + address + ", token=<hidden>, roleId=" + (roleId == null ? "-" : "<set>")
+                    + ", transitPath=" + transitPath + ", keyName=" + keyName + "]";
         }
     }
 

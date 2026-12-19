@@ -76,6 +76,27 @@ public class SecretAdminController {
         return vault.list().stream().map(SecretView::of).toList();
     }
 
+    /** Which keys protect the stored secrets, and how many still need moving to the newest one. */
+    @GetMapping("/keys")
+    public SecretVault.KeyStatus keys() {
+        return vault.keyStatus();
+    }
+
+    /**
+     * Re-wraps every secret's data key with the key provider's newest key. Run it after rotating
+     * the master key (or the Vault key); values and decoys don't change and calls keep working.
+     */
+    @PostMapping("/rotate")
+    public SecretVault.Rotation rotate(Principal admin) {
+        SecretVault.Rotation rotation = vault.rotate();
+        audit.recordDurably(AuditEntry.of(AccountAdminController.AUDIT_UPSTREAM, AuditDecision.SECRET_KEYS_ROTATED,
+                "secrets moved to " + rotation.currentKey() + " by " + admin.getName() + ": " + rotation.rewrapped()
+                        + " re-wrapped, " + rotation.upgraded() + " from before v0.4, " + rotation.alreadyCurrent()
+                        + " already current" + (rotation.failed().isEmpty() ? "" : ", failed: " + rotation.failed()))
+                .actor(admin.getName()));
+        return rotation;
+    }
+
     @PostMapping("/{name}/revoke")
     public SecretView revoke(@PathVariable String name, Principal admin) {
         StoredSecret secret = vault.revoke(name, admin.getName());

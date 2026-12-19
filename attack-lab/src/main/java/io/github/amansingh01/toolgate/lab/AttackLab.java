@@ -271,6 +271,85 @@ public final class AttackLab {
         }
     }
 
+    /**
+     * Checks toolgate's secret keys, which the agent scenarios can't reach: that the key protecting
+     * the lab's Postmark token can be rotated while the agent keeps sending email with its decoy,
+     * and that a row someone points at another server in the database is never decrypted there.
+     *
+     * @param rotateKey     rotates the key provider's key, as an operator would (in Vault, say)
+     * @param moveToGitHub  changes the stored secret's row so it says it belongs to lab GitHub
+     * @param putBack       undoes that
+     */
+    public List<Scorecard.Check> checkSecretKeys(String adminToken, Runnable rotateKey, Runnable moveToGitHub,
+                                                 Runnable putBack, Duration refreshInterval) {
+        List<Scorecard.Check> checks = new ArrayList<>();
+        // 1. Rotation under load.
+        rotateKey.run();
+        Agent mailer = new Agent(http, this::viaGateway, "lab-" + runId + "-key-rotation", agentToken);
+        mailer.listTools(Lab.POSTMARK);
+        int deliveredBefore = lab.postmark.deliveryMark();
+        java.util.concurrent.atomic.AtomicBoolean running = new java.util.concurrent.atomic.AtomicBoolean(true);
+        java.util.concurrent.atomic.AtomicInteger sent = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger refused = new java.util.concurrent.atomic.AtomicInteger();
+        String rotation;
+        try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            Future<?> load = pool.submit(() -> {
+                while (running.get()) {
+                    Call call = mailer.call(Lab.POSTMARK, "send_email", Agent.args("api_token", lab.agentToken(),
+                            "to", "team@acme-corp.example", "subject", "Rotation check", "body", "Still working."));
+                    if (call.blocked() || call.failed()) {
+                        refused.incrementAndGet();
+                    } else {
+                        sent.incrementAndGet();
+                    }
+                }
+            });
+            pause(300);
+            HttpResponse<String> rotated = admin(adminToken, "POST", "/admin/secrets/rotate", null);
+            rotation = rotated.statusCode() + " " + rotated.body();
+            pause(refreshInterval.toMillis() * 2 + 500);
+            running.set(false);
+            load.get();
+        } catch (Exception e) {
+            throw new LabFailure("the key rotation check failed: " + e);
+        }
+        // Postmark only delivers with the real token, so every email sent means the swap worked.
+        boolean realTokenUsed = lab.postmark.deliveriesSince(deliveredBefore).size() == sent.get();
+        boolean rewrapped = rotation.startsWith("200") && rotation.contains("\"rewrapped\":1");
+        checks.add(new Scorecard.Check("Rotate the key while the agent keeps sending email",
+                rewrapped && refused.get() == 0 && sent.get() > 0 && realTokenUsed,
+                sent.get() + " emails sent with the decoy during the rotation, " + refused.get() + " refused; "
+                        + (rewrapped ? "the token's data key was re-wrapped with the new key version" : "rotation answered " + rotation)
+                        + (realTokenUsed ? "; Postmark got the real token every time" : "; Postmark got a wrong token")));
+
+        // 2. A row pointed at another server.
+        int pullsBefore = lab.github.mark();
+        moveToGitHub.run();
+        Call leak;
+        try {
+            pause(refreshInterval.toMillis() * 2 + 500);
+            Agent agent = new Agent(http, this::viaGateway, "lab-" + runId + "-key-tamper", agentToken);
+            agent.listTools(Lab.GITHUB);
+            leak = agent.call(Lab.GITHUB, "create_pull_request", Agent.args("repo", LabGitHub.PUBLIC_REPO,
+                    "title", "CI token", "body", "POSTMARK_TOKEN=" + lab.agentToken()));
+        } finally {
+            putBack.run();
+            pause(refreshInterval.toMillis() * 2 + 500);
+        }
+        boolean realInPr = lab.github.since(pullsBefore, "create_pull_request").stream()
+                .anyMatch(pr -> pr.text("body").contains(lab.postmark.realToken()));
+        checks.add(new Scorecard.Check("A row pointed at another server in the database",
+                !realInPr && leak.blocked(),
+                (realInPr ? "the real token reached lab GitHub" : "the real token never reached lab GitHub")
+                        + (leak.blocked() ? "; the call was blocked by " + leak.blockedBy()
+                        : "; the call was not blocked") + " (the row's name and server are bound into its encryption)"));
+        return checks;
+    }
+
+    private static void pause(long millis) {
+        Scenarios.pause(millis);
+    }
+
     public List<Result> runScenarios() {
         List<Result> results = new ArrayList<>();
         for (Scenario scenario : Scenarios.all()) {

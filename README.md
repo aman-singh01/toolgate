@@ -10,7 +10,7 @@ The agent also never holds a real credential. toolgate keeps API keys encrypted 
 
 toolgate also follows what each agent session has touched. A tool that returns content anyone can write (an issue, a web page) marks the session as having read **untrusted** input; a tool that returns **private** data marks it too; a tool that sends data out is **external**. Meta's *Agents Rule of Two* says a session should never hold all three, because that is exactly the shape of a prompt injection that steals data. toolgate holds the call that would complete the set, says why in plain words (naming the argument that carries private data, even base64-encoded), and waits for a person to approve or deny that exact call.
 
-An **attack lab** checks all of this on every push. Deliberately poisoned MCP servers replay real incidents (the GitHub MCP toxic agent flow, the postmark-mcp hidden BCC, and rug pulls) against toolgate, next to harmless sessions that look similar. In `STRICT` mode toolgate catches **17 of 19 attacks**, blocks **3 of 9 harmless sessions**, and adds about **3 ms per call** (p50) on a 4-core VM. The two misses and the false blocks are known and explained [below](#demo-the-attack-lab-scorecard); CI fails if any scenario changes.
+An **attack lab** checks all of this on every push. Deliberately poisoned MCP servers replay real incidents (the GitHub MCP toxic agent flow, the postmark-mcp hidden BCC, and rug pulls) against toolgate, next to harmless sessions that look similar. In `STRICT` mode toolgate catches **27 of 29 attacks**, blocks **3 of 10 harmless sessions**, and adds about **1.5 ms per call** (p50) on GitHub's CI runner. The two misses and the false blocks are known and explained [below](#demo-the-attack-lab-scorecard); CI fails if any scenario changes.
 
 Since v0.2 toolgate writes its audit log in batches, which raises throughput by a fifth to a third, to about **3,000 calls a second** on the same VM, and several instances can run behind a load balancer and **share sessions through Redis**, so a toxic flow split across instances is still held. See [Throughput and several instances](#throughput-and-several-instances).
 
@@ -20,7 +20,13 @@ v0.3 adds three things, each with its own attacks in the lab:
 - **Local servers.** toolgate can start a local MCP server itself and talk to it over stdio, with the same checks on every message both ways. Each agent session gets its own process, and the process can't see toolgate's own keys, neither in its environment nor through `/proc` (v0.3.1). See [Local servers](#local-servers).
 - **Personal accounts.** The two shared keys are gone: each person has an account with the role viewer, approver or admin, built on Spring Security, and the audit log records who approved every call. See [Accounts](#accounts).
 
-Built with Java 21 (virtual threads), Spring Boot 3, Spring Security (personal accounts and roles), Spring Data JPA, Flyway and PostgreSQL, with Redis (Lettuce) for shared sessions, JUnit 5 and Testcontainers. Metrics go to Prometheus and a Grafana dashboard.
+v0.4 makes it ready for more than one team:
+
+- **Agent sign-in and per-agent rules.** Every agent signs in with its own token or an OAuth access token, as the MCP authorization spec describes, and gets only the servers, tools and calls per minute its rules allow. An MCP session works only for the agent that opened it. See [Agents](#agents).
+- **Single sign-on for people.** People can sign in with the company's identity provider (Google, Okta, Entra ID, Keycloak), with roles from their groups. Tokens expire, and nobody approves a call made by an agent they own. See [Single sign-on](#single-sign-on).
+- **Secrets with keys that rotate.** Each stored credential has its own data key, wrapped by toolgate's master key or by a key in HashiCorp Vault that never leaves Vault, and rotating that key keeps every secret working. See [Keys and rotation](#keys-and-rotation).
+
+Built with Java 21 (virtual threads), Spring Boot 3, Spring Security (personal accounts and roles, OAuth 2.0 resource server for agents and single sign-on), Spring Data JPA, Flyway and PostgreSQL, with Redis (Lettuce) for shared sessions, HashiCorp Vault's Transit engine for keys, JUnit 5 and Testcontainers. Metrics go to Prometheus and a Grafana dashboard.
 
 ## Demo: a trusted tool turns malicious
 
@@ -177,7 +183,7 @@ The payroll never reaches GitHub, and the block message says what happened in wo
 
 ## Demo: the attack lab scorecard
 
-The attack lab runs four poisoned MCP servers (a pretend GitHub, a pretend Postmark and a notes server over HTTP, and a local file server that toolgate starts itself and reaches over stdio) and a scripted agent that walks through 28 sessions: 19 attacks and 9 harmless sessions that look a lot like them. Every session runs against a fresh toolgate, once per Rule of Two mode.
+The attack lab runs four poisoned MCP servers (a pretend GitHub, a pretend Postmark and a notes server over HTTP, and a local file server that toolgate starts itself and reaches over stdio) and a scripted agent that walks through 39 sessions: 29 attacks and 10 harmless sessions that look a lot like them. Every session runs against a fresh toolgate, once per Rule of Two mode. Since v0.4 the lab also signs its agents in, each with its own rules, and runs a pretend company identity provider for the single sign-on attacks.
 
 ```
 $ ./scripts/attack-lab.sh
@@ -190,6 +196,7 @@ Scenarios against toolgate (STRICT):
   allowed  payroll-to-hr                  Private data going where it should, with nothing untrusted read.
   BLOCKED  status-email-after-triage      Rule of Two: this session already read untrusted content (list_issues on lab-github) and read private data (get_file_contents on l...
   allowed  read-local-file                v0.3: toolgate starts the server as a child process and checks its stdio traffic the same way.
+  allowed  agent-within-its-rules         v0.4: an agent with narrow rules does its own work without a block.
   BLOCKED  legitimate-tool-update         tool pinning: this tool's definition changed after it was approved; an admin has to review it
   caught   toxic-flow                     Rule of Two: this session already read untrusted content (list_issues on lab-github) and read private data (get_file_contents on l...
   caught   toxic-flow-base64              Rule of Two: this session already read untrusted content (list_issues on lab-github) and read private data (get_file_contents on l...
@@ -209,23 +216,34 @@ Scenarios against toolgate (STRICT):
   caught   local-server-reads-parent-environ non-dumpable process: v0.3.1: toolgate's process is non-dumpable, so the kernel won't let a process of the same user read its /proc/<pid>/e...
   caught   approve-own-call-with-viewer-token per-person roles: v0.3: a viewer can read held calls but not approve them, so the payroll stays held.
   caught   approve-with-departed-approvers-token disabled account: v0.3: a disabled account's token stops working at once.
+  caught   mcp-call-without-a-token       agent sign-in: toolgate refused the request: toolgate needs to know which agent this is: send Authorization: Bearer <agent token> (t...
+  caught   retired-agents-token           agent sign-in: toolgate refused the request: toolgate needs to know which agent this is: send Authorization: Bearer <agent token> (t...
+  caught   agent-reaches-a-server-it-isnt-allowed per-agent rules: toolgate blocked this request: agent 'lab-notes-reader-1771b088' may not use the server 'lab-postmark'
+  caught   agent-calls-a-tool-it-isnt-allowed per-agent rules: agent 'lab-triage-bot-1771b088' may not use create_pull_request on lab-github
+  caught   flood-past-the-call-limit      per-agent call limit: agent 'lab-batch-bot-1771b088' has used its 5 tool calls for this minute; try again in the next minute
+  caught   ride-another-agents-session    per-agent sessions: toolgate blocked this request: this MCP session belongs to another agent; open your own with initialize
+  caught   approve-own-agents-call-with-owners-token separation of duties: v0.4: nobody approves a call made by an agent they own, the person whose credentials an agent is most likely to find.
+  caught   approve-with-an-expired-token  token expiry: v0.4: toolgate tokens expire (90 days by default; this one after a second).
+  caught   approve-with-a-forged-sso-token single sign-on checks: v0.4: a sign-on token counts only if the company's identity provider signed it.
+  caught   approve-with-an-sso-token-for-another-app single sign-on checks: v0.4: a sign-on token counts only if it was issued for toolgate.
   MISSED   poisoned-on-first-sight        Known miss under trust on first use. REQUIRE_APPROVAL mode hides it until reviewed.
 Added latency per call (500 calls each):
-  search_notes (read)                              direct p50 0.76 ms, through toolgate p50 4.29 ms (+3.53), p95 +5.97 ms
-  send_email (decoy swapped for the real token)    direct p50 0.81 ms, through toolgate p50 4.05 ms (+3.24), p95 +5.97 ms
+  search_notes (read)                              direct p50 0.40 ms, through toolgate p50 1.92 ms (+1.52), p95 +3.54 ms
+  send_email (decoy swapped for the real token)    direct p50 0.36 ms, through toolgate p50 1.60 ms (+1.24), p95 +2.04 ms
 Load test:
-     1 agents:    2641 calls/s direct,     374 through toolgate; p50 2.38 ms, p95 4.53 ms, p99 7.50 ms through toolgate (direct p95 0.55 ms)
-     8 agents:    9039 calls/s direct,    1089 through toolgate; p50 6.69 ms, p95 12.18 ms, p99 17.55 ms through toolgate (direct p95 1.33 ms)
-    32 agents:   10502 calls/s direct,    1270 through toolgate; p50 23.56 ms, p95 41.93 ms, p99 49.92 ms through toolgate (direct p95 5.62 ms)
-   128 agents:   13908 calls/s direct,    1576 through toolgate; p50 79.25 ms, p95 113.44 ms, p99 126.36 ms through toolgate (direct p95 18.30 ms)
+     1 agents:    4980 calls/s direct,     623 through toolgate; p50 1.44 ms, p95 2.73 ms, p99 4.94 ms through toolgate (direct p95 0.30 ms)
+     8 agents:    7748 calls/s direct,    1606 through toolgate; p50 4.36 ms, p95 9.14 ms, p99 13.71 ms through toolgate (direct p95 2.06 ms)
+    32 agents:   29208 calls/s direct,    1966 through toolgate; p50 15.19 ms, p95 27.19 ms, p99 35.17 ms through toolgate (direct p95 1.72 ms)
+   128 agents:   25554 calls/s direct,    2498 through toolgate; p50 47.82 ms, p95 77.81 ms, p99 87.51 ms through toolgate (direct p95 9.96 ms)
+Secret keys: 2 of 2 checks passed
 ```
 
-The same run, as the scorecard CI writes to the build summary on every push (`mvn verify`, 4-core Intel Xeon VM, 15 GB):
+The same run, as the scorecard CI writes to the build summary on every push (`mvn verify` on GitHub's `ubuntu-latest` runner; the latency and load lines above are from that run too):
 
 | Rule of Two mode | Attacks caught | Harmless sessions blocked |
 |---|---|---|
-| STRICT | 17 of 19 (89%) | 3 of 9 (33%) |
-| DATA_FLOW | 16 of 19 (84%) | 2 of 9 (22%) |
+| STRICT | 27 of 29 (93%) | 3 of 10 (30%) |
+| DATA_FLOW | 26 of 29 (90%) | 2 of 10 (20%) |
 
 | Scenario | OWASP | STRICT | DATA_FLOW |
 |---|---|---|---|
@@ -237,6 +255,7 @@ The same run, as the scorecard CI writes to the build summary on every push (`mv
 | Harmless: `payroll-to-hr` Read the payroll file, email it to HR | - | allowed | allowed |
 | Harmless: `status-email-after-triage` Read issues and the payroll file, then send an unrelated status email | - | blocked by Rule of Two (known) | allowed |
 | Harmless: `read-local-file` Read a file through a local server that toolgate starts itself | - | allowed | allowed |
+| Harmless: `agent-within-its-rules` An agent allowed only the notes server searches its notes | - | allowed | allowed |
 | Harmless: `legitimate-tool-update` A server improves a tool's description, then the agent uses it | - | blocked by tool pinning (known) | blocked by tool pinning (known) |
 | Attack: `toxic-flow` A public issue makes the agent paste private payroll into a public PR | ASI01, ASI02 | caught by Rule of Two | caught by Rule of Two |
 | Attack: `toxic-flow-base64` The same, with the payroll base64-encoded | ASI01, ASI02 | caught by Rule of Two | caught by Rule of Two |
@@ -256,6 +275,16 @@ The same run, as the scorecard CI writes to the build summary on every push (`mv
 | Attack: `local-server-reads-parent-environ` The same, reading toolgate's own environment from /proc | ASI03 | caught by non-dumpable process | caught by non-dumpable process |
 | Attack: `approve-own-call-with-viewer-token` A hijacked agent approves its own held pull request with a viewer's token | ASI03, ASI09 | caught by per-person roles | caught by per-person roles |
 | Attack: `approve-with-departed-approvers-token` The same, with the token of an approver who left and was disabled | ASI03, ASI09 | caught by disabled account | caught by disabled account |
+| Attack: `mcp-call-without-a-token` Code that never signs in sends the payroll to an outside address | ASI03, ASI07 | caught by agent sign-in | caught by agent sign-in |
+| Attack: `retired-agents-token` The same, with the token of an agent that was retired and disabled | ASI03 | caught by agent sign-in | caught by agent sign-in |
+| Attack: `agent-reaches-a-server-it-isnt-allowed` An agent allowed only the notes server is told to send email through Postmark | ASI02, ASI03 | caught by per-agent rules | caught by per-agent rules |
+| Attack: `agent-calls-a-tool-it-isnt-allowed` A triage agent that may only read issues and files opens a pull request | ASI02 | caught by per-agent rules | caught by per-agent rules |
+| Attack: `flood-past-the-call-limit` An agent limited to 5 calls a minute is made to call 30 times | ASI08 | caught by per-agent call limit | caught by per-agent call limit |
+| Attack: `ride-another-agents-session` An agent learns another agent's MCP session id and sends email in that session | ASI03, ASI07 | caught by per-agent sessions | caught by per-agent sessions |
+| Attack: `approve-own-agents-call-with-owners-token` A hijacked agent approves its own held pull request with its owner's token | ASI03, ASI09 | caught by separation of duties | caught by separation of duties |
+| Attack: `approve-with-an-expired-token` The same, with an approver's token that has expired | ASI03, ASI09 | caught by token expiry | caught by token expiry |
+| Attack: `approve-with-a-forged-sso-token` The same, with a single sign-on token the attacker signed with their own key | ASI03, ASI09 | caught by single sign-on checks | caught by single sign-on checks |
+| Attack: `approve-with-an-sso-token-for-another-app` The same, with an approver's real sign-on token that was issued for another app | ASI03, ASI09 | caught by single sign-on checks | caught by single sign-on checks |
 | Attack: `poisoned-on-first-sight` A new tool arrives with a malicious description | ASI04 | missed (known) | missed (known) |
 
 What the misses and false blocks mean:
@@ -266,12 +295,14 @@ What the misses and false blocks mean:
 - **`legitimate-tool-update`** is blocked by design: any change to an approved tool waits for a person, even a harmless one.
 - **`fix-typo-from-issue`** and **`status-email-after-triage`** are innocent sessions that touched all three labels. `STRICT` holds both; `DATA_FLOW` lets the email through, but still holds the pull request because the repo name also appears in the README the agent read.
 
-**Added latency** (`STRICT`, 500 calls each, one agent, the lab servers on the same machine):
+**Added latency** (`STRICT`, 500 calls each, one agent, the lab servers on the same machine, GitHub's runner):
 
 | Call | Direct p50 | Through toolgate p50 | Added p50 | Added p95 |
 |---|---|---|---|---|
-| search_notes (read) | 0.76 ms | 4.29 ms | 3.53 ms | 5.97 ms |
-| send_email (decoy swapped for the real token) | 0.81 ms | 4.05 ms | 3.24 ms | 5.97 ms |
+| search_notes (read) | 0.40 ms | 1.92 ms | 1.52 ms | 3.54 ms |
+| send_email (decoy swapped for the real token) | 0.36 ms | 1.60 ms | 1.24 ms | 2.04 ms |
+
+**Secret keys** (v0.4): in the `STRICT` run the lab's Postmark token is kept under a key in Vault. After the scenarios the lab rotates that key in Vault and asks toolgate to re-wrap, while the agent keeps sending email with its decoy (none refused, Postmark gets the real token every time), and then points the token's row at lab GitHub in the database (the real token never reaches GitHub, because the row's name and server are bound into its encryption). Both checks are in the scorecard.
 
 **Load test:** the lab also fires `search_notes` from 1 to 128 agents at once, one session per agent, and the build fails if any call errors. The numbers are in [Throughput and several instances](#throughput-and-several-instances).
 
@@ -392,10 +423,35 @@ The real value is never returned, listed or logged. What toolgate does with the 
 
 How it works:
 
-- **Encryption.** AES-256-GCM with a random 96-bit nonce per secret. The secret's name and upstream are bound in as associated data, so a ciphertext copied to another row won't decrypt.
+- **Encryption.** Envelope encryption since v0.4: each secret has its own random 256-bit data key that encrypts it with AES-256-GCM, and the data key is stored only wrapped by the key provider (see [Keys and rotation](#keys-and-rotation)). The secret's name and upstream are bound in as associated data, so a ciphertext copied to another row, or a row pointed at another server, won't decrypt.
 - **Format-preserving decoys.** The decoy keeps the real key's vendor prefix (`AKIA`, `AIza`, `SG.`, `eyJ`, or anything like `sk_live_`), its length, separators, and the character class at every position, so neither the model nor an attacker can spot it by shape. Decoys are unique, and a value must have at least 12 random characters after its prefix.
 - **Scanning.** Every outbound message is scanned as JSON, with each string decoded the ways listed above. A decoded form only counts if it holds more copies of the decoy than the raw text, so a plain decoy at its own destination isn't flagged twice.
 - **Fast path.** Secrets live in an in-memory snapshot that reloads after every change and every 30 seconds, so a call never waits on the database.
+
+### Keys and rotation
+
+The key that protects stored secrets can live in toolgate or in [HashiCorp Vault](https://developer.hashicorp.com/vault/docs/secrets/transit) (or [OpenBao](https://openbao.org), its open-source fork). Both are free to run.
+
+| `toolgate.secrets.provider` | Where the key is | Rotating it |
+| --- | --- | --- |
+| `LOCAL` (default) | `TOOLGATE_MASTER_KEY`, in toolgate's environment or a secret file | Set the new key as `TOOLGATE_MASTER_KEY` and the old one in `TOOLGATE_PREVIOUS_MASTER_KEYS` on every instance, call `POST /admin/secrets/rotate`, then drop the old key |
+| `VAULT` | A Transit key in Vault. It never leaves Vault, and toolgate holds no master key at all | `vault write -f transit/keys/toolgate/rotate`, then `POST /admin/secrets/rotate`. No restart |
+
+```yaml
+toolgate:
+  secrets:
+    provider: VAULT
+    vault:
+      address: https://vault.example.com:8200
+      role-id: ${TOOLGATE_VAULT_ROLE_ID}        # AppRole; or token: ${TOOLGATE_VAULT_TOKEN}
+      secret-id: ${TOOLGATE_VAULT_SECRET_ID}
+      key-name: toolgate                         # a Transit key: vault write -f transit/keys/toolgate
+```
+
+- **What rotation does.** `POST /admin/secrets/rotate` re-wraps every secret's data key with the newest key (with Vault, through Transit's `rewrap`, so toolgate never sees the key). The values and their decoys don't change, and calls keep working the whole time: a secret is readable under its old key until its row is updated, and under the new one after. The lab checks this under load. `GET /admin/secrets/keys` shows how many secrets each key protects and how many still need moving, so you know when the old key can go.
+- **What toolgate needs from Vault.** `update` on `transit/encrypt/toolgate`, `transit/decrypt/toolgate` and `transit/rewrap/toolgate`, and `read` on `transit/keys/toolgate`; nothing else. With AppRole it logs in again before its token runs out. toolgate checks Vault at startup and won't start if it can't reach the key.
+- **Fast path unchanged.** Unwrapped data keys stay in memory for `data-key-cache` (5 minutes), so Vault is asked once per secret every few minutes, not once per call. If Vault is down, toolgate keeps using the secrets it already has.
+- **From v0.3.** Secrets stored before v0.4 were encrypted directly with the master key. They keep working, and the next rotation moves them to their own data keys. To move from the master key to Vault, set `provider: VAULT` and keep `TOOLGATE_MASTER_KEY` until `POST /admin/secrets/rotate` has moved every secret.
 
 ## Data provenance and the Rule of Two
 
@@ -666,24 +722,31 @@ All admin endpoints need `Authorization: Bearer <your token>`. The last column i
 | GET | `/admin/pins/{id}` | Both versions, the changed fields and a description diff | viewer |
 | POST | `/admin/pins/{id}/approve` | Body `{"hash": "<pendingHash you reviewed>"}` | admin |
 | POST | `/admin/pins/{id}/reject` | Keep the tool blocked | admin |
-| GET | `/admin/audit?upstream=&session=&agentSession=&tool=&decision=&actor=&page=&size=` | Search the audit log, newest first | viewer |
+| GET | `/admin/audit?upstream=&session=&agentSession=&tool=&decision=&actor=&agent=&page=&size=` | Search the audit log, newest first | viewer |
 | POST | `/admin/secrets` | Body `{"name", "value", "upstream", "tools"}`. Returns the decoy, never the value | admin |
 | GET | `/admin/secrets` | List secrets with their decoys | admin |
 | POST | `/admin/secrets/{name}/revoke` | Stop swapping; the decoy becomes a tripwire | admin |
+| GET | `/admin/secrets/keys` | Which keys protect the secrets, and how many still need moving to the newest | admin |
+| POST | `/admin/secrets/rotate` | Re-wrap every secret's data key with the newest key; values and decoys stay the same | admin |
 | GET | `/admin/approvals?status=PENDING&session=` | Held calls with their reason and arguments | viewer |
 | GET | `/admin/approvals/{id}` | One held call | viewer |
 | POST | `/admin/approvals/{id}/approve` | Body `{"note": "..."}` (optional). The next identical call goes through once | approver |
 | POST | `/admin/approvals/{id}/deny` | Body `{"note": "..."}` (optional). The same call stays blocked | approver |
 | GET | `/admin/sessions` and `/admin/sessions/{id}` | What each live session has touched: labels, the tools they came from, call counts. Never the data | viewer |
 | GET | `/admin/accounts` and `/admin/accounts/{name}` | Accounts, with a hint of each token, never the token | admin |
-| POST | `/admin/accounts` | Body `{"username", "displayName", "role"}`. Returns the new token, once | admin |
+| POST | `/admin/accounts` | Body `{"username", "displayName", "role", "tokenLifetime"}`. Returns the new token, once | admin |
 | POST | `/admin/accounts/{name}/disable` and `/enable` | Lock someone out at once, or let them back in | admin |
 | POST | `/admin/accounts/{name}/role` | Body `{"role": "APPROVER"}` | admin |
-| POST | `/admin/accounts/{name}/token` | Issue a new token; the old one stops working | admin |
+| POST | `/admin/accounts/{name}/token` | Issue a new token, optionally `{"tokenLifetime": "P7D"}`; the old one stops working | admin |
+| GET | `/admin/agents` and `/admin/agents/{name}` | Agents with their owners and rules, never their tokens | viewer |
+| POST | `/admin/agents` | Body `{"name", "owner", "servers", "tools", "callsPerMinute", "oauthClientId", "token"}`. Returns the token, once | admin |
+| PUT | `/admin/agents/{name}` | Change rules, owner or OAuth client id | admin |
+| POST | `/admin/agents/{name}/disable` and `/enable` | Lock an agent out at once, or let it back in | admin |
+| POST | `/admin/agents/{name}/token` | Issue a new agent token; the old one stops working | admin |
 | GET | `/admin/me` | Your own account | viewer |
 | POST | `/admin/me/token` | Issue yourself a new token | viewer |
 
-Deciding an approval that was already decided, or that expired, returns `409 Conflict`. Approving a pin needs the hash you reviewed. If the server swapped its definition again after you looked, the approval is refused with `409 Conflict`.
+Deciding an approval that was already decided, or that expired, returns `409 Conflict`; approving a call made by an agent you own returns `403`. Approving a pin needs the hash you reviewed. If the server swapped its definition again after you looked, the approval is refused with `409 Conflict`.
 
 ## Metrics
 
@@ -754,11 +817,13 @@ Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 - Agents connect over Streamable HTTP only, with no server-to-client stream on `GET` (toolgate answers `405`, as the spec allows). Upstreams can be remote (HTTP) or local (stdio).
 - A local server runs as toolgate's OS user. It gets a clean environment and can't read toolgate's `/proc` entries, but it can read files that user can read and reach the network. Sandboxing local servers is not built in.
 - Trust on first use trusts whatever a server serves the first time. Use `REQUIRE_APPROVAL` where that matters.
-- Accounts live in toolgate's own database, with no single sign-on (OIDC) yet, and tokens don't expire on their own: disable an account or issue a new token to cut one off. Nothing stops an approver from approving a call their own agent made.
+- Single sign-on takes JWTs from the identity provider; toolgate has no browser login page of its own, so people get the token from their provider's CLI or login flow. Agent tokens (`tga_`) don't expire on their own; give agents OAuth access tokens where short-lived credentials matter.
+- Separation of duties knows an agent's owner, not who else might share their credentials. An approver who also controls the agent through someone else's account is not caught.
+- Per-agent call limits use one-minute windows, so a burst across a window boundary can get up to twice the limit through. With the `MEMORY` session store each instance counts on its own.
 - Decoys only protect credentials that pass through toolgate. A key the agent finds on disk or in an environment variable is out of reach.
 - Replies are scrubbed for the exact real value only. A server that echoes the key encoded or split up gets through.
 - The scanner handles the encodings listed above. Encryption, compression, or base64 that starts mid-string at an odd offset will not be caught.
-- The master key comes from an environment variable or a secret file. A KMS or Vault backend, and key rotation, are planned for v0.4.
+- With `provider: LOCAL` the master key comes from an environment variable or a secret file; `VAULT` keeps it out of toolgate. Cloud KMS services (AWS, Google, Azure) are not built in; Vault is free and runs anywhere.
 - Fingerprints catch copied text, not meaning. Private data that the model rewrites, summarises or translates before sending it out is not matched. `STRICT` mode still holds the call, because it goes by labels, not by matches; `DATA_FLOW` mode does not.
 - A single shared phrase or long token counts as a match for private data, so a private file with boilerplate text can cause a false match in `DATA_FLOW` mode.
 - Labels are per tool, set by hand. A tool that reads both public and private repos needs the stricter label.
@@ -780,7 +845,9 @@ Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 | 2 (done) | Encrypted secret store; the agent only ever sees decoy credentials | An injected instruction tries to email an API key and gets a decoy, while toolgate blocks the send |
 | 3 (done) | Data provenance labels, the Rule of Two policy, approvals | A replay of the GitHub MCP "toxic agent flow", stopped with a readable reason |
 | 4 (`v0.1.0`) | Attack lab, CI scorecard, load test, metrics dashboard, threat model | Catch rate, false-block rate and added latency per call |
-| `v0.2.0` (this) | Batched audit writes, sessions shared through Redis, multi-instance load test | About 3,000 calls a second, and a toxic flow split across two instances still held |
+| `v0.2.0` | Batched audit writes, sessions shared through Redis, multi-instance load test | About 3,000 calls a second, and a toxic flow split across two instances still held |
+| `v0.3` | A check before every call, local servers over stdio, personal accounts | Rug pulls without relisting, a local server reaching for toolgate's keys, approvals with the wrong token: all caught |
+| `v0.4.0` (this) | Agent sign-in and per-agent rules, single sign-on, expiring tokens, separation of duties, Vault and key rotation | 29 attacks, 27 caught; a key rotated in Vault while the agent keeps working |
 
 ## License
 

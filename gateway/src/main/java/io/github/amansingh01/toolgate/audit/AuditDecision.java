@@ -50,5 +50,7 @@ public enum AuditDecision {
     /** An admin changed an agent: its rules, owner or OAuth client, or disabled or enabled it. */
     AGENT_CHANGED,
     /** Someone tried to approve a call made by an agent they own. */
-    SELF_APPROVAL_REFUSED
+    SELF_APPROVAL_REFUSED,
+    /** An admin moved the stored secrets to the key provider's newest key. */
+    SECRET_KEYS_ROTATED
 }

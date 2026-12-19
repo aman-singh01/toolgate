@@ -170,6 +170,78 @@ public class SecretVault {
         return repository.findAllByOrderByName();
     }
 
+    /** What a key rotation did. {@code failed} names secrets that could not be moved; they are left as they were. */
+    public record Rotation(String provider, String currentKey, int rewrapped, int upgraded, int alreadyCurrent,
+                           List<String> failed) {
+    }
+
+    /**
+     * Moves every secret to the key provider's newest key: data keys are re-wrapped (with Vault,
+     * by Transit's rewrap, so toolgate never sees the new key), and rows from before v0.4 get a data
+     * key of their own. Values and decoys stay the same, and calls keep working throughout: a
+     * secret is readable under its old key until its row is updated, and under the new one after.
+     */
+    public Rotation rotate() {
+        cipher.provider().refresh();
+        int rewrapped = 0;
+        int upgraded = 0;
+        int current = 0;
+        List<String> failed = new ArrayList<>();
+        for (StoredSecret secret : repository.findAllByOrderByName()) {
+            SecretCipher.Sealed before = secret.sealed();
+            SecretCipher.Sealed after;
+            try {
+                after = cipher.rotate(before, secret.getName(), secret.getUpstream());
+            } catch (IllegalStateException e) {
+                log.error("secret {} could not be moved to the new key: {}", secret.getName(), e.getMessage());
+                failed.add(secret.getName());
+                continue;
+            }
+            if (after == null) {
+                current++;
+                continue;
+            }
+            secret.reseal(after);
+            try {
+                repository.saveAndFlush(secret);
+            } catch (org.springframework.orm.ObjectOptimisticLockingFailureException e) {
+                // Changed by someone else meanwhile (revoked, or rotated on another instance): leave it.
+                failed.add(secret.getName());
+                continue;
+            }
+            if (before.version() == SecretCipher.LEGACY) {
+                upgraded++;
+            } else {
+                rewrapped++;
+            }
+        }
+        reload();
+        return new Rotation(cipher.provider().name(), cipher.provider().currentKeyRef(), rewrapped, upgraded, current,
+                List.copyOf(failed));
+    }
+
+    /** How many secrets each key protects, and whether any still need moving to the newest. */
+    public record KeyStatus(String provider, String currentKey, Map<String, Integer> secretsByKey, int needRotation) {
+    }
+
+    public KeyStatus keyStatus() {
+        cipher.provider().refresh();
+        Map<String, Integer> byKey = new java.util.TreeMap<>();
+        int stale = 0;
+        for (StoredSecret secret : repository.findAll()) {
+            SecretCipher.Sealed sealed = secret.sealed();
+            byKey.merge(cipher.describe(sealed), 1, Integer::sum);
+            try {
+                if (!cipher.isCurrent(sealed)) {
+                    stale++;
+                }
+            } catch (IllegalStateException e) {
+                stale++;
+            }
+        }
+        return new KeyStatus(cipher.provider().name(), cipher.provider().currentKeyRef(), byKey, stale);
+    }
+
     // ---- the request path ------------------------------------------------------------------
 
     /** A decoy found where it does not belong. */

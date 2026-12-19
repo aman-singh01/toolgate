@@ -18,12 +18,26 @@ import java.util.stream.Collectors;
 public final class Scorecard {
 
     private final List<Run> runs;
+    private final List<Check> checks;
+
+    /** One check of toolgate's secret keys, outside the agent scenarios (key rotation, a tampered row). */
+    public record Check(String name, boolean passed, String detail) {
+    }
 
     public Scorecard(List<Run> runs) {
+        this(runs, List.of());
+    }
+
+    public Scorecard(List<Run> runs, List<Check> checks) {
         if (runs.isEmpty()) {
             throw new IllegalArgumentException("no runs");
         }
         this.runs = List.copyOf(runs);
+        this.checks = List.copyOf(checks);
+    }
+
+    public List<Check> checks() {
+        return checks;
     }
 
     public static long attacks(Run run) {
@@ -114,6 +128,14 @@ public final class Scorecard {
             }
             md.append("\nLatencies are through toolgate.\n\n");
             md.append(latencyChart(first.load()));
+        }
+        if (!checks.isEmpty()) {
+            md.append("### Secret keys\n\n| Check | Result | What happened |\n|---|---|---|\n");
+            for (Check check : checks) {
+                md.append("| ").append(check.name()).append(" | ").append(check.passed() ? "passed" : "**failed**")
+                        .append(" | ").append(check.detail().replace("|", "/")).append(" |\n");
+            }
+            md.append("\n");
         }
         md.append("Run on one machine, so the absolute numbers depend on it; the gap between direct and "
                 + "through toolgate is the part that carries over.\n");
@@ -209,6 +231,10 @@ public final class Scorecard {
                 load.add(mapper.valueToTree(level));
             }
         }
+        ArrayNode checksNode = root.putArray("secretKeyChecks");
+        for (Check check : checks) {
+            checksNode.addObject().put("name", check.name()).put("passed", check.passed()).put("detail", check.detail());
+        }
         try {
             return mapper.writeValueAsString(root);
         } catch (Exception e) {
@@ -222,6 +248,10 @@ public final class Scorecard {
         for (Run run : runs) {
             lines.add(String.format(Locale.ROOT, "%s: caught %d of %d attacks, blocked %d of %d harmless sessions, added latency p50 / p95 %s",
                     run.modeName(), caught(run), attacks(run), falseBlocks(run), harmless(run), addedLatency(run)));
+        }
+        if (!checks.isEmpty()) {
+            lines.add(String.format(Locale.ROOT, "Secret keys: %d of %d checks passed",
+                    checks.stream().filter(Check::passed).count(), checks.size()));
         }
         return lines;
     }

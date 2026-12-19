@@ -136,10 +136,28 @@ toolgate:
       - { upstream: notes, tool: read_note, labels: [UNTRUSTED] }
       - { upstream: mailer, tool: send_email, labels: [EXTERNAL] }
   secrets:
-    # Base64 of 32 random bytes; encrypts every stored credential. Generate: openssl rand -base64 32
-    # No default on purpose: toolgate refuses to start without it.
-    master-key: ${TOOLGATE_MASTER_KEY}
+    # Each stored credential has its own data key, kept only wrapped by the key provider:
+    # LOCAL: toolgate's master key below. VAULT: a Transit key in HashiCorp Vault or OpenBao, which
+    # never leaves Vault. Rotate either, then POST /admin/secrets/rotate re-wraps every data key.
+    provider: ${TOOLGATE_KEY_PROVIDER:LOCAL}
+    # Base64 of 32 random bytes. Generate: openssl rand -base64 32. No default on purpose: with
+    # LOCAL, toolgate refuses to start without it.
+    master-key: ${TOOLGATE_MASTER_KEY:}
+    # Old master keys, comma-separated, kept only until POST /admin/secrets/rotate has moved every
+    # secret to the current one.
+    previous-master-keys: ${TOOLGATE_PREVIOUS_MASTER_KEYS:}
     refresh-interval: 30s
+    data-key-cache: 5m
+    vault:
+      address: ${TOOLGATE_VAULT_ADDR:}
+      # A token, or AppRole (role id and secret id), which toolgate renews by logging in again.
+      token: ${TOOLGATE_VAULT_TOKEN:}
+      role-id: ${TOOLGATE_VAULT_ROLE_ID:}
+      secret-id: ${TOOLGATE_VAULT_SECRET_ID:}
+      transit-path: ${TOOLGATE_VAULT_TRANSIT_PATH:transit}
+      key-name: ${TOOLGATE_VAULT_KEY:toolgate}
+      namespace: ${TOOLGATE_VAULT_NAMESPACE:}
+      timeout: 5s
   upstreams:
     notes:
       url: ${TOOLGATE_NOTES_URL:http://localhost:9090/mcp}

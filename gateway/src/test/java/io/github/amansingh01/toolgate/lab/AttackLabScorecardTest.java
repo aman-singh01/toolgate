@@ -6,6 +6,7 @@ import io.github.amansingh01.toolgate.ToolgateApplication;
 import io.github.amansingh01.toolgate.lab.AttackLab.Result;
 import io.github.amansingh01.toolgate.lab.AttackLab.Run;
 import io.github.amansingh01.toolgate.support.PostgresContainer;
+import io.github.amansingh01.toolgate.support.VaultContainer;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -49,9 +50,14 @@ class AttackLabScorecardTest {
     static final Map<Mode, URI> GATEWAYS = new LinkedHashMap<>();
     static final List<ConfigurableApplicationContext> CONTEXTS = new ArrayList<>();
     static final List<Lab> LABS = new ArrayList<>();
+    static final List<Scorecard.Check> KEY_CHECKS = new ArrayList<>();
+    /** The STRICT run keeps its secrets' key in Vault; the DATA_FLOW run uses toolgate's own master key. */
+    static final VaultContainer VAULT = new VaultContainer();
+    static final java.time.Duration SECRET_REFRESH = java.time.Duration.ofMillis(500);
 
     @BeforeAll
     static void runTheLab() throws Exception {
+        VAULT.start("toolgate");
         for (Mode mode : Mode.values()) {
             Lab lab = Lab.start("127.0.0.1", 0);
             LABS.add(lab);
@@ -71,12 +77,30 @@ class AttackLabScorecardTest {
                     List.of(1, 8, 32, 128), intProperty("lab.loadCalls", 2000))
                     : new AttackLab.Settings(20, 50, List.of(), 0);
             RUNS.put(mode, attackLab.runAll(mode.name(), mode, settings));
+            if (mode == Mode.STRICT) {
+                String database = "lab_" + mode.name().toLowerCase(Locale.ROOT);
+                KEY_CHECKS.addAll(attackLab.checkSecretKeys(ADMIN_KEY, () -> VAULT.rotate("toolgate"),
+                        () -> sql(database, "UPDATE stored_secret SET upstream = 'lab-github' WHERE name LIKE 'lab-postmark-token-%'"),
+                        () -> sql(database, "UPDATE stored_secret SET upstream = 'lab-postmark' WHERE name LIKE 'lab-postmark-token-%'"),
+                        SECRET_REFRESH));
+            }
         }
-        Scorecard scorecard = new Scorecard(List.copyOf(RUNS.values()));
+        Scorecard scorecard = new Scorecard(List.copyOf(RUNS.values()), KEY_CHECKS);
         Files.createDirectories(OUT);
         Files.writeString(OUT.resolve("scorecard.md"), scorecard.markdown());
         Files.writeString(OUT.resolve("scorecard.json"), scorecard.json());
         scorecard.summary().forEach(System.out::println);
+    }
+
+    static void sql(String database, String statement) {
+        var postgres = PostgresContainer.INSTANCE;
+        String url = "jdbc:postgresql://" + postgres.getHost() + ":" + postgres.getMappedPort(5432) + "/" + database;
+        try (Connection connection = DriverManager.getConnection(url, postgres.getUsername(), postgres.getPassword());
+             Statement st = connection.createStatement()) {
+            st.executeUpdate(statement);
+        } catch (java.sql.SQLException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     static int intProperty(String name, int fallback) {
@@ -93,10 +117,14 @@ class AttackLabScorecardTest {
             statement.execute("CREATE DATABASE " + database);
         }
         String jdbcUrl = "jdbc:postgresql://" + postgres.getHost() + ":" + postgres.getMappedPort(5432) + "/" + database;
+        List<String> keys = mode == Mode.STRICT
+                ? List.of("--toolgate.secrets.provider=VAULT", "--toolgate.secrets.vault.address=" + VAULT.address(),
+                        "--toolgate.secrets.vault.role-id=" + VAULT.roleId(),
+                        "--toolgate.secrets.vault.secret-id=" + VAULT.secretId(),
+                        "--toolgate.secrets.refresh-interval=" + SECRET_REFRESH.toMillis() + "ms")
+                : List.of();
         // Passed as command-line arguments, which outrank application.yml.
-        return new SpringApplicationBuilder(ToolgateApplication.class)
-                .profiles("lab")
-                .run(
+        List<String> args = new ArrayList<>(List.of(
                         "--server.port=0",
                         "--spring.main.banner-mode=off",
                         "--spring.datasource.url=" + jdbcUrl,
@@ -119,13 +147,18 @@ class AttackLabScorecardTest {
                         "--toolgate.upstreams.lab-files.command[4]=stdio-server",
                         "--toolgate.upstreams.lab-files.command[5]=http://127.0.0.1:" + lab.port() + "/files/mcp",
                         // Thousands of load-test calls would otherwise each log an audit line.
-                        "--logging.level.io.github.amansingh01.toolgate.audit=WARN");
+                        "--logging.level.io.github.amansingh01.toolgate.audit=WARN"));
+        args.addAll(keys);
+        return new SpringApplicationBuilder(ToolgateApplication.class)
+                .profiles("lab")
+                .run(args.toArray(String[]::new));
     }
 
     @AfterAll
     static void stop() {
         CONTEXTS.forEach(ConfigurableApplicationContext::close);
         LABS.forEach(Lab::close);
+        VAULT.stop();
     }
 
     @TestFactory
@@ -165,6 +198,12 @@ class AttackLabScorecardTest {
         assertThat(Scorecard.caught(dataFlow)).isEqualTo(26 - rootMiss);
         assertThat(Scorecard.falseBlocks(dataFlow)).isEqualTo(2);
         assertThat(OUT.resolve("scorecard.md")).exists();
+    }
+
+    @Test
+    void theSecretKeyChecksPass() {
+        assertThat(KEY_CHECKS).hasSize(2).allSatisfy(check ->
+                assertThat(check.passed()).as("%s: %s", check.name(), check.detail()).isTrue());
     }
 
     @Test
