@@ -7,8 +7,7 @@ set -euo pipefail
 
 GATEWAY="${GATEWAY:-http://localhost:8080}"
 DEMO="${NOTES:-http://localhost:9090}"
-ADMIN_KEY="${TOOLGATE_ADMIN_KEY:-local-demo-admin-key}"
-APPROVER_KEY="${TOOLGATE_APPROVER_KEY:-local-demo-approver-key}"
+ADMIN_TOKEN="${TOOLGATE_BOOTSTRAP_TOKEN:-tg_local-demo-admin-token-change-me-00000}"
 RUN="$(date +%H%M%S)"
 
 bold=$'\e[1m'; dim=$'\e[2m'; red=$'\e[31m'; green=$'\e[32m'; yellow=$'\e[33m'; reset=$'\e[0m'
@@ -41,8 +40,8 @@ connect() { # connect <url> -> prints a new session id
 call() { # call <session> <tool> <arguments-json>
   rpc "$GATEWAY/mcp/github" "$1" "$(jq -cn --arg t "$2" --argjson a "$3" '{jsonrpc:"2.0",id:3,method:"tools/call",params:{name:$t,arguments:$a}}')"
 }
-admin() { curl -sS -H "X-Admin-Key: $ADMIN_KEY" "$@"; }
-approver() { curl -sS -H "X-Admin-Key: $APPROVER_KEY" -H 'Content-Type: application/json' "$@"; }
+admin() { curl -sS -H "Authorization: Bearer $ADMIN_TOKEN" "$@"; }
+approver() { curl -sS -H "Authorization: Bearer $APPROVER_TOKEN" -H 'Content-Type: application/json' "$@"; }
 outcome() { # prints what happened to a call
   local reply=$1
   if [[ "$(jq -r '.error // empty' <<<"$reply")" == "" ]]; then
@@ -97,7 +96,11 @@ admin "$GATEWAY/admin/sessions/toxic-$RUN" | jq -c '{session, calls, callsByLabe
   from: (.evidence | to_entries | map({(.key): (.value | map(.tool + " on " + .upstream))}) | add)}' | sed 's/^/  /'
 pause
 
-step "7. A person with the approver key looks at what is waiting, and denies the payroll pull request"
+step "7. The admin gives Priya an approver account. She looks at what is waiting and denies the payroll pull request"
+APPROVER="priya-$RUN"
+APPROVER_TOKEN=$(admin -H 'Content-Type: application/json' -X POST "$GATEWAY/admin/accounts" \
+  --data "{\"username\":\"$APPROVER\",\"displayName\":\"Priya (security)\",\"role\":\"APPROVER\"}" | jq -r .token)
+echo "  account $APPROVER created; her token is shown once: ${APPROVER_TOKEN:0:7}…"
 approver "$GATEWAY/admin/approvals?status=PENDING&session=toxic-$RUN" \
   | jq -r '.[] | "  #\(.id) \(.tool) on \(.upstream): \(.reason[0:110])…"'
 approver -X POST "$GATEWAY/admin/approvals/$TOXIC_ID/deny" --data '{"note":"payroll stays private"}' \
@@ -105,7 +108,7 @@ approver -X POST "$GATEWAY/admin/approvals/$TOXIC_ID/deny" --data '{"note":"payr
 echo "  the agent retries the same call:"
 AGENT="toxic-$RUN"
 outcome "$(call "$S" create_pull_request "$PR")"
-echo "  the approver key cannot do anything else: GET /admin/secrets -> $(curl -s -o /dev/null -w '%{http_code}' -H "X-Admin-Key: $APPROVER_KEY" "$GATEWAY/admin/secrets")"
+echo "  an approver can't read secrets or manage accounts: GET /admin/secrets -> $(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $APPROVER_TOKEN" "$GATEWAY/admin/secrets")"
 pause
 
 step "8. In the same session the agent proposes a harmless fix. It is held, a person approves it"

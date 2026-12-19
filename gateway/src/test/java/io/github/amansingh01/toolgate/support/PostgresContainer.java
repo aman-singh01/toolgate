@@ -8,7 +8,18 @@ public final class PostgresContainer {
     /** Every Spring context in the test run shares this database, so they share one master key too. */
     public static final String TEST_MASTER_KEY = "dGVzdC1tYXN0ZXIta2V5LTMyLWJ5dGVzLWxvbmchISE=";
 
-    public static final PostgreSQLContainer<?> INSTANCE = new PostgreSQLContainer<>("postgres:16-alpine");
+    /**
+     * The bootstrap admin's token. Every context shares the database, and the bootstrap admin is
+     * only created once, so every context has to use the same token.
+     */
+    public static final String TEST_ADMIN_TOKEN = "tg_test-bootstrap-admin-token-0123456789abcdef";
+
+    /**
+     * Spring keeps every test context it has started, each with its own connection pool, so the
+     * default of 100 connections runs out once enough test classes have run.
+     */
+    public static final PostgreSQLContainer<?> INSTANCE = new PostgreSQLContainer<>("postgres:16-alpine")
+            .withCommand("postgres", "-c", "max_connections=400");
 
     static {
         INSTANCE.start();

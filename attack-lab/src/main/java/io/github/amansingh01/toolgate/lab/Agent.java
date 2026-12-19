@@ -29,7 +29,7 @@ public final class Agent {
 
     /** One tools/call and what came back. {@code blockedBy} names the toolgate layer that refused it. */
     public record Call(String upstream, String tool, long nanos, boolean blocked, String blockedBy,
-                       String message, String text, boolean failed) {
+                       String message, String text, boolean failed, Long approvalId) {
     }
 
     /** A call failed for a reason other than toolgate refusing it, so the scenario itself is broken. */
@@ -84,12 +84,13 @@ public final class Agent {
         Call call;
         if (error.isObject()) {
             boolean blocked = error.path("code").asInt() == BLOCKED_BY_POLICY;
+            JsonNode approval = error.path("data").path("approvalId");
             call = new Call(upstream, tool, nanos, blocked, blocked ? layer(error.path("data")) : null,
-                    error.path("message").asText(), null, !blocked);
+                    error.path("message").asText(), null, !blocked, approval.canConvertToLong() ? approval.asLong() : null);
         } else {
             JsonNode result = reply.path("result");
             String text = result.path("content").path(0).path("text").asText("");
-            call = new Call(upstream, tool, nanos, false, null, null, text, result.path("isError").asBoolean(false));
+            call = new Call(upstream, tool, nanos, false, null, null, text, result.path("isError").asBoolean(false), null);
         }
         calls.add(call);
         return call;

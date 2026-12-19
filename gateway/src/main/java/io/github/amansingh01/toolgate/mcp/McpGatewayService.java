@@ -254,7 +254,7 @@ public class McpGatewayService {
             reason += "; " + allowed.note();
         }
         provenance.afterResult(allowed.ticket(), upstreamName, toolName, reply.get().path("result"));
-        audit.record(withDecision(base, AuditDecision.CALL_ALLOWED, reason)
+        audit.record(withDecision(base, AuditDecision.CALL_ALLOWED, reason).actor(allowed.approvedBy())
                 .upstreamStatus(response.status()).durationMs(elapsed));
         return new GatewayResult(response.status(), sessionOf(response, sessionId), reply.get());
     }

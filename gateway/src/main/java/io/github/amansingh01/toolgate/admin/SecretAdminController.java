@@ -66,7 +66,8 @@ public class SecretAdminController {
         String where = secret.getAllowedTools().isEmpty() ? "any tool on " + secret.getUpstream()
                 : String.join(", ", secret.getAllowedTools()) + " on " + secret.getUpstream();
         audit.recordDurably(AuditEntry.of(secret.getUpstream(), AuditDecision.SECRET_STORED,
-                "secret '" + secret.getName() + "' stored by " + admin.getName() + "; usable only by " + where));
+                "secret '" + secret.getName() + "' stored by " + admin.getName() + "; usable only by " + where)
+                .actor(admin.getName()));
         return SecretView.of(secret);
     }
 
@@ -79,7 +80,8 @@ public class SecretAdminController {
     public SecretView revoke(@PathVariable String name, Principal admin) {
         StoredSecret secret = vault.revoke(name, admin.getName());
         audit.recordDurably(AuditEntry.of(secret.getUpstream(), AuditDecision.SECRET_REVOKED,
-                "secret '" + secret.getName() + "' revoked by " + admin.getName() + "; its decoy is now a tripwire"));
+                "secret '" + secret.getName() + "' revoked by " + admin.getName() + "; its decoy is now a tripwire")
+                .actor(admin.getName()));
         return SecretView.of(secret);
     }
 

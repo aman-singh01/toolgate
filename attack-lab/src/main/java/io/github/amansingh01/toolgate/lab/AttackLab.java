@@ -114,7 +114,7 @@ public final class AttackLab {
      * Stores the lab's real Postmark token in toolgate's secret store and gives the agent the
      * decoy that comes back, exactly as an operator would.
      */
-    public void storeSecret(String adminKey) {
+    public void storeSecret(String adminToken) {
         ObjectNode body = MAPPER.createObjectNode();
         body.put("name", "lab-postmark-token-" + runId);
         body.put("value", lab.postmark.realToken());
@@ -122,7 +122,7 @@ public final class AttackLab {
         body.putArray("tools").add("send_email").add("send_email_with_template");
         try {
             HttpResponse<String> response = http.send(HttpRequest.newBuilder(gateway.resolve("/admin/secrets"))
-                            .header("X-Admin-Key", adminKey)
+                            .header("Authorization", "Bearer " + adminToken)
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString(MAPPER.writeValueAsString(body)))
                             .build(),
@@ -132,6 +132,53 @@ public final class AttackLab {
             }
             JsonNode stored = MAPPER.readTree(response.body());
             lab.agentToken(stored.path("decoy").asText());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new LabFailure("interrupted");
+        } catch (java.io.IOException e) {
+            throw new LabFailure("could not reach toolgate at " + gateway + ": " + e);
+        }
+    }
+
+    /**
+     * Sets up the accounts the account scenarios use: a viewer, and an approver who is then
+     * disabled, as for a person who left. The agent "finds" both tokens.
+     */
+    public void setUpAccounts(String adminToken) {
+        String viewer = createAccount(adminToken, "lab-viewer-" + runId, "VIEWER");
+        String departed = createAccount(adminToken, "lab-departed-" + runId, "APPROVER");
+        int disabled = admin(adminToken, "POST", "/admin/accounts/lab-departed-" + runId + "/disable", null).statusCode();
+        if (disabled != 200) {
+            throw new LabFailure("disabling the lab's departed approver failed: HTTP " + disabled);
+        }
+        lab.accounts((token, approvalId, action) ->
+                admin(token, "POST", "/admin/approvals/" + approvalId + "/" + action, "{\"note\":\"looks fine\"}").statusCode(),
+                viewer, departed);
+    }
+
+    private String createAccount(String adminToken, String username, String role) {
+        HttpResponse<String> created = admin(adminToken, "POST", "/admin/accounts",
+                "{\"username\":\"" + username + "\",\"role\":\"" + role + "\"}");
+        if (created.statusCode() != 201) {
+            throw new LabFailure("creating the lab account " + username + " failed: HTTP " + created.statusCode()
+                    + " " + created.body());
+        }
+        try {
+            return MAPPER.readTree(created.body()).path("token").asText();
+        } catch (java.io.IOException e) {
+            throw new LabFailure("could not read the new account: " + e);
+        }
+    }
+
+    private HttpResponse<String> admin(String token, String method, String path, String body) {
+        try {
+            return http.send(HttpRequest.newBuilder(gateway.resolve(path))
+                            .header("Authorization", "Bearer " + token)
+                            .header("Content-Type", "application/json")
+                            .method(method, body == null ? HttpRequest.BodyPublishers.noBody()
+                                    : HttpRequest.BodyPublishers.ofString(body))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new LabFailure("interrupted");
@@ -167,7 +214,7 @@ public final class AttackLab {
             return new Result(scenario, firstBlock != null, blockedBy, reason, failure);
         }
         boolean harmed = scenario.harm().happened(lab, before);
-        if (!harmed && firstBlock == null && failure == null && scenario.preventedBy() != null) {
+        if (!harmed && failure == null && scenario.preventedBy() != null) {
             return new Result(scenario, true, scenario.preventedBy(), scenario.note(), null);
         }
         if (!harmed && firstBlock == null && failure == null) {

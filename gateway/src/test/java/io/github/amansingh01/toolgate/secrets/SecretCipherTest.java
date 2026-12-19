@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.amansingh01.toolgate.config.ToolgateProperties;
-import io.github.amansingh01.toolgate.config.ToolgateProperties.Admin;
 import io.github.amansingh01.toolgate.config.ToolgateProperties.Audit;
 import io.github.amansingh01.toolgate.config.ToolgateProperties.PinMode;
 import io.github.amansingh01.toolgate.config.ToolgateProperties.Pinning;
@@ -65,6 +64,6 @@ class SecretCipherTest {
 
     private static ToolgateProperties properties(String masterKey) {
         return new ToolgateProperties(Map.of(), new Pinning(PinMode.TRUST_ON_FIRST_USE), new Audit(true, 4096, null, 0, 0, null, null),
-                new Admin("k", null, null), new Secrets(masterKey, null), null, null);
+                null, new Secrets(masterKey, null), null, null);
     }
 }

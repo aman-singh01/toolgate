@@ -27,7 +27,7 @@ public record ToolgateProperties(
         @Valid Map<String, Upstream> upstreams,
         @Valid @NotNull Pinning pinning,
         @Valid @NotNull Audit audit,
-        @Valid @NotNull Admin admin,
+        @Valid Auth auth,
         @Valid @NotNull Secrets secrets,
         @Valid Policy policy,
         @Valid Sessions sessions) {
@@ -35,6 +35,7 @@ public record ToolgateProperties(
     public ToolgateProperties {
         upstreams = upstreams == null ? Map.of() : Map.copyOf(new LinkedHashMap<>(upstreams));
         policy = policy == null ? new Policy(null, null, null, null) : policy;
+        auth = auth == null ? new Auth(null, null, null) : auth;
         sessions = sessions == null ? new Sessions(null, null, null, null, null) : sessions;
     }
 
@@ -172,13 +173,25 @@ public record ToolgateProperties(
     }
 
     /**
-     * {@code apiKey} can do everything under {@code /admin}. {@code approverKey} is optional and can
-     * only list, approve and deny held tool calls, so the person who approves calls doesn't also
-     * hold the keys to the secret store. {@code metricsKey} is optional too: sent as
-     * {@code Authorization: Bearer <key>}, it can read {@code /actuator/prometheus} and nothing else,
-     * so a Prometheus server never needs the admin key.
+     * Who may use the admin API. Each person has their own account and token (see
+     * {@code /admin/accounts}). On a fresh database toolgate creates the first admin,
+     * {@code bootstrapUsername}, with {@code bootstrapToken}, which the operator chooses; once that
+     * account exists the setting is ignored, so rotate the token through the API after the first
+     * start. {@code metricsKey} is optional: sent as {@code Authorization: Bearer <key>}, it can read
+     * {@code /actuator/prometheus} and nothing else, so a Prometheus server needs no account.
      */
-    public record Admin(@NotBlank String apiKey, String approverKey, String metricsKey) {
+    public record Auth(String bootstrapUsername, String bootstrapToken, String metricsKey) {
+
+        public Auth {
+            bootstrapUsername = bootstrapUsername == null || bootstrapUsername.isBlank() ? "admin" : bootstrapUsername;
+            bootstrapToken = bootstrapToken == null || bootstrapToken.isBlank() ? null : bootstrapToken;
+            metricsKey = metricsKey == null || metricsKey.isBlank() ? null : metricsKey;
+        }
+
+        @Override
+        public String toString() {
+            return "Auth[bootstrapUsername=" + bootstrapUsername + ", bootstrapToken=<hidden>, metricsKey=<hidden>]";
+        }
     }
 
     /**

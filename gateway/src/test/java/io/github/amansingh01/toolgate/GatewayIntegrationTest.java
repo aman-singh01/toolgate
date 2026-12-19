@@ -41,7 +41,7 @@ import org.springframework.test.context.DynamicPropertySource;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class GatewayIntegrationTest {
 
-    static final String ADMIN_KEY = "test-admin-key";
+    static final String ADMIN_KEY = PostgresContainer.TEST_ADMIN_TOKEN;
 
     static final FakeMcpServer NOTES = new FakeMcpServer();
     static final FakeMcpServer RUG_PULL = new FakeMcpServer();
@@ -57,7 +57,7 @@ class GatewayIntegrationTest {
         registry.add("spring.datasource.url", postgres::getJdbcUrl);
         registry.add("spring.datasource.username", postgres::getUsername);
         registry.add("spring.datasource.password", postgres::getPassword);
-        registry.add("toolgate.admin.api-key", () -> ADMIN_KEY);
+        registry.add("toolgate.auth.bootstrap-token", () -> PostgresContainer.TEST_ADMIN_TOKEN);
         registry.add("toolgate.secrets.master-key", () -> PostgresContainer.TEST_MASTER_KEY);
         registry.add("toolgate.pinning.mode", () -> "TRUST_ON_FIRST_USE");
         registry.add("toolgate.upstreams.notes.url", NOTES::url);
@@ -278,14 +278,21 @@ class GatewayIntegrationTest {
     }
 
     @Test
-    void adminEndpointsNeedTheApiKey() throws Exception {
+    void adminEndpointsNeedAToken() throws Exception {
         HttpResponse<String> noKey = http.send(HttpRequest.newBuilder(URI.create(base() + "/admin/pins")).GET().build(),
                 HttpResponse.BodyHandlers.ofString());
         assertThat(noKey.statusCode()).isEqualTo(401);
 
-        HttpResponse<String> wrongKey = http.send(HttpRequest.newBuilder(URI.create(base() + "/admin/pins"))
-                .header("X-Admin-Key", "guess").GET().build(), HttpResponse.BodyHandlers.ofString());
-        assertThat(wrongKey.statusCode()).isEqualTo(401);
+        HttpResponse<String> wrongToken = http.send(HttpRequest.newBuilder(URI.create(base() + "/admin/pins"))
+                .header("Authorization", "Bearer tg_guess-guess-guess-guess-guess").GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(wrongToken.statusCode()).isEqualTo(401);
+
+        // The v0.2 header gets a 401 that says what replaced it.
+        HttpResponse<String> oldHeader = http.send(HttpRequest.newBuilder(URI.create(base() + "/admin/pins"))
+                .header("X-Admin-Key", ADMIN_KEY).GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(oldHeader.statusCode()).isEqualTo(401);
+        assertThat(oldHeader.body()).contains("replaced by personal accounts");
 
         assertThat(adminGet("/admin/pins").isArray()).isTrue();
     }
@@ -327,14 +334,14 @@ class GatewayIntegrationTest {
 
     private JsonNode adminGet(String path) throws Exception {
         HttpResponse<String> response = http.send(HttpRequest.newBuilder(URI.create(base() + path))
-                .header("X-Admin-Key", ADMIN_KEY).GET().build(), HttpResponse.BodyHandlers.ofString());
+                .header("Authorization", "Bearer " + ADMIN_KEY).GET().build(), HttpResponse.BodyHandlers.ofString());
         assertThat(response.statusCode()).isEqualTo(200);
         return mapper.readTree(response.body());
     }
 
     private HttpResponse<String> adminPost(String path, String body) throws Exception {
         return http.send(HttpRequest.newBuilder(URI.create(base() + path))
-                .header("X-Admin-Key", ADMIN_KEY)
+                .header("Authorization", "Bearer " + ADMIN_KEY)
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
     }

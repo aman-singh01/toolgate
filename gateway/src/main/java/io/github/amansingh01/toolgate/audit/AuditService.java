@@ -82,7 +82,7 @@ public class AuditService {
     private AuditRow toRow(AuditEntry entry) {
         return new AuditRow(clock.instant(), entry.sessionId(), entry.upstream(), entry.method(),
                 entry.rpcId(), entry.toolName(), entry.decision(), entry.reason(), arguments(entry),
-                entry.upstreamStatus(), entry.durationMs(), entry.agentSession());
+                entry.upstreamStatus(), entry.durationMs(), entry.agentSession(), entry.actor());
     }
 
     private String arguments(AuditEntry entry) {

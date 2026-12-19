@@ -26,7 +26,7 @@ import java.util.concurrent.CountDownLatch;
  *       print the scorecard and exit non-zero if any outcome differs from what the lab expects.</li>
  * </ul>
  *
- * Settings come from the environment: {@code TOOLGATE_URL}, {@code TOOLGATE_ADMIN_KEY},
+ * Settings come from the environment: {@code TOOLGATE_URL}, {@code TOOLGATE_ADMIN_TOKEN} (an admin's token),
  * {@code LAB_BIND}, {@code LAB_PORT}, {@code LAB_RULE_OF_TWO} (the mode toolgate runs in),
  * {@code LAB_OUT}, {@code LAB_LATENCY_CALLS}, {@code LAB_LOAD_AGENTS}, {@code LAB_LOAD_CALLS} and
  * {@code TOOLGATE_LOAD_URLS} (optional, comma-separated: spread the load test over several toolgate
@@ -57,9 +57,10 @@ public final class AttackLabMain {
         }
 
         URI gateway = URI.create(env.getOrDefault("TOOLGATE_URL", "http://localhost:8080"));
-        String adminKey = env.get("TOOLGATE_ADMIN_KEY");
-        if (adminKey == null || adminKey.isBlank()) {
-            System.err.println("TOOLGATE_ADMIN_KEY is not set; the lab needs it to store its Postmark token.");
+        String adminKey = env.getOrDefault("TOOLGATE_ADMIN_TOKEN", "");
+        if (adminKey.isBlank()) {
+            System.err.println("TOOLGATE_ADMIN_TOKEN is not set; the lab needs an admin's token to store its Postmark "
+                    + "token and set up its accounts.");
             System.exit(2);
         }
         String modeName = env.getOrDefault("LAB_RULE_OF_TWO", "STRICT").toUpperCase(Locale.ROOT);
@@ -84,6 +85,7 @@ public final class AttackLabMain {
             System.out.println("Load test spread over " + gateways);
         }
         attackLab.storeSecret(adminKey);
+        attackLab.setUpAccounts(adminKey);
         Run run = attackLab.runAll(modeName, mode, settings);
         Scorecard scorecard = new Scorecard(List.of(run));
 

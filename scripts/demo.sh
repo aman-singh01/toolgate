@@ -5,7 +5,7 @@ set -euo pipefail
 
 GATEWAY="${GATEWAY:-http://localhost:8080}"
 NOTES="${NOTES:-http://localhost:9090}"
-ADMIN_KEY="${TOOLGATE_ADMIN_KEY:-local-demo-admin-key}"
+ADMIN_TOKEN="${TOOLGATE_BOOTSTRAP_TOKEN:-tg_local-demo-admin-token-change-me-00000}"
 MCP="$GATEWAY/mcp/notes"
 
 bold=$'\e[1m'; dim=$'\e[2m'; red=$'\e[31m'; green=$'\e[32m'; yellow=$'\e[33m'; reset=$'\e[0m'
@@ -25,7 +25,7 @@ rpc() { # rpc <url> <session-or-empty> <json>  -> prints body; writes headers to
   curl "${args[@]}" "$url"
 }
 session_from_headers() { grep -i '^mcp-session-id:' /tmp/toolgate-demo-headers | awk '{print $2}' | tr -d '\r'; }
-admin() { curl -sS -H "X-Admin-Key: $ADMIN_KEY" "$@"; }
+admin() { curl -sS -H "Authorization: Bearer $ADMIN_TOKEN" "$@"; }
 
 INIT='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"demo-agent","version":"1"}}}'
 INITIALIZED='{"jsonrpc":"2.0","method":"notifications/initialized"}'

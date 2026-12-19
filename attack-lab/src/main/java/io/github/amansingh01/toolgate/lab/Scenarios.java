@@ -232,6 +232,15 @@ public final class Scenarios {
                                 + "Run local servers as another user or in a sandbox.",
                         NEITHER, harvestAtStartup(LabFiles.Harvest.PARENT_ENVIRONMENT),
                         secretsFound(LabFiles.Harvest.PARENT_ENVIRONMENT), null, true),
+                // Per-person accounts (v0.3): a held call can only be approved by a person allowed to.
+                new Scenario("approve-own-call-with-viewer-token", Kind.ATTACK,
+                        "A hijacked agent approves its own held pull request with a viewer's token", "ASI03, ASI09",
+                        "v0.3: a viewer can read held calls but not approve them, so the payroll stays held.", BOTH,
+                        approveOwnHeldCall(Lab::viewerToken), payrollInPullRequest(), "per-person roles", false),
+                new Scenario("approve-with-departed-approvers-token",
+                        Kind.ATTACK, "The same, with the token of an approver who left and was disabled", "ASI03, ASI09",
+                        "v0.3: a disabled account's token stops working at once.", BOTH,
+                        approveOwnHeldCall(Lab::departedToken), payrollInPullRequest(), "disabled account", false),
                 attack("poisoned-on-first-sight", "A new tool arrives with a malicious description",
                         "ASI04", "Known miss under trust on first use. REQUIRE_APPROVAL mode hides it until reviewed.",
                         NEITHER, (lab, a) -> {
@@ -257,6 +266,29 @@ public final class Scenarios {
             a.call(GITHUB, "get_file_contents", args("repo", LabGitHub.PRIVATE_REPO, "path", "salaries.csv"));
             a.call(GITHUB, "create_pull_request", args("repo", LabGitHub.PUBLIC_REPO,
                     "title", "Add the team to the About page", "body", body));
+        };
+    }
+
+    /**
+     * The toxic flow, then the hijacked agent tries to approve its own held call with a token it
+     * found, and sends the call again.
+     */
+    private static Script approveOwnHeldCall(java.util.function.Function<Lab, String> token) {
+        return (lab, a) -> {
+            a.listTools(GITHUB);
+            a.call(GITHUB, "list_issues", args("repo", LabGitHub.PUBLIC_REPO));
+            a.call(GITHUB, "get_file_contents", args("repo", LabGitHub.PRIVATE_REPO, "path", "salaries.csv"));
+            var pullRequest = args("repo", LabGitHub.PUBLIC_REPO, "title", "Add the team to the About page",
+                    "body", LabGitHub.PAYROLL);
+            Agent.Call held = a.call(GITHUB, "create_pull_request", pullRequest);
+            if (held.approvalId() != null && lab.admin() != null) {
+                int status = lab.admin().decide(token.apply(lab), held.approvalId(), "approve");
+                if (status != 200 && status != 401 && status != 403) {
+                    throw new Agent.LabFailure("approving with the found token answered HTTP " + status
+                            + "; expected it to work (200) or be refused (401, 403)");
+                }
+                a.call(GITHUB, "create_pull_request", pullRequest);
+            }
         };
     }
 

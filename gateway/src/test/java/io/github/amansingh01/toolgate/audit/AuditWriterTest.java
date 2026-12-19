@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.amansingh01.toolgate.config.ToolgateProperties;
-import io.github.amansingh01.toolgate.config.ToolgateProperties.Admin;
 import io.github.amansingh01.toolgate.config.ToolgateProperties.Audit;
 import io.github.amansingh01.toolgate.config.ToolgateProperties.AuditWriteMode;
 import io.github.amansingh01.toolgate.config.ToolgateProperties.PinMode;
@@ -96,14 +95,14 @@ class AuditWriterTest {
     private static AuditWriter writer(DataSource dataSource, Duration maxLag, SimpleMeterRegistry registry) {
         Audit audit = new Audit(true, 4096, AuditWriteMode.BATCHED, 200, 10_000, maxLag, Duration.ofSeconds(1));
         ToolgateProperties properties = new ToolgateProperties(Map.of(), new Pinning(PinMode.TRUST_ON_FIRST_USE), audit,
-                new Admin("k", null, null), new Secrets(PostgresContainer.TEST_MASTER_KEY, null), null, null);
+                null, new Secrets(PostgresContainer.TEST_MASTER_KEY, null), null, null);
         return new AuditWriter(new JdbcTemplate(dataSource),
                 new TransactionTemplate(new DataSourceTransactionManager(dataSource)), properties, registry);
     }
 
     private static AuditRow row(String session, Instant at) {
         return new AuditRow(at, session, "notes", "tools/call", "1", "search_notes", AuditDecision.CALL_ALLOWED,
-                "test", "{}", 200, 1L, session);
+                "test", "{}", 200, 1L, session, null);
     }
 
     private static int count(String session) {

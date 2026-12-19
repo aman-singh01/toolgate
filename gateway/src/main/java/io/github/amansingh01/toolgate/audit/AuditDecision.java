@@ -36,5 +36,11 @@ public enum AuditDecision {
     /** A person approved a held call. */
     APPROVAL_GRANTED,
     /** A person denied a held call. */
-    APPROVAL_DENIED
+    APPROVAL_DENIED,
+    /** An admin created an account. */
+    ACCOUNT_CREATED,
+    /** An admin changed an account: disabled, enabled, or a new role. */
+    ACCOUNT_CHANGED,
+    /** A new token was issued for an account; the old one stopped working. */
+    TOKEN_ISSUED
 }

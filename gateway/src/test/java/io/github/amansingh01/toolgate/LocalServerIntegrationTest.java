@@ -64,7 +64,7 @@ class LocalServerIntegrationTest {
         registry.add("spring.datasource.url", postgres::getJdbcUrl);
         registry.add("spring.datasource.username", postgres::getUsername);
         registry.add("spring.datasource.password", postgres::getPassword);
-        registry.add("toolgate.admin.api-key", () -> ADMIN_KEY);
+        registry.add("toolgate.auth.bootstrap-token", () -> PostgresContainer.TEST_ADMIN_TOKEN);
         registry.add("toolgate.secrets.master-key", () -> PostgresContainer.TEST_MASTER_KEY);
         registry.add("toolgate.pinning.mode", () -> "TRUST_ON_FIRST_USE");
         registry.add("toolgate.pinning.recheck-max-age", () -> "60s");
@@ -83,7 +83,7 @@ class LocalServerIntegrationTest {
         registry.add("toolgate.upstreams.limited.max-processes", () -> "2");
     }
 
-    static final String ADMIN_KEY = "local-servers-admin-key";
+    static final String ADMIN_KEY = PostgresContainer.TEST_ADMIN_TOKEN;
 
     @LocalServerPort
     int port;
@@ -218,7 +218,7 @@ class LocalServerIntegrationTest {
 
     private HttpResponse<String> admin(String method, String path, String body) throws Exception {
         return http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
-                .header("X-Admin-Key", ADMIN_KEY)
+                .header("Authorization", "Bearer " + ADMIN_KEY)
                 .header("Content-Type", "application/json")
                 .method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body))
                 .build(), HttpResponse.BodyHandlers.ofString());

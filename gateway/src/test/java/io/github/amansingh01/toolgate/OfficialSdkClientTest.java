@@ -32,7 +32,7 @@ class OfficialSdkClientTest {
         registry.add("spring.datasource.url", postgres::getJdbcUrl);
         registry.add("spring.datasource.username", postgres::getUsername);
         registry.add("spring.datasource.password", postgres::getPassword);
-        registry.add("toolgate.admin.api-key", () -> "sdk-key");
+        registry.add("toolgate.auth.bootstrap-token", () -> PostgresContainer.TEST_ADMIN_TOKEN);
         registry.add("toolgate.secrets.master-key", () -> PostgresContainer.TEST_MASTER_KEY);
         registry.add("toolgate.pinning.mode", () -> "TRUST_ON_FIRST_USE");
         registry.add("toolgate.upstreams.sdk.url", UPSTREAM::url);

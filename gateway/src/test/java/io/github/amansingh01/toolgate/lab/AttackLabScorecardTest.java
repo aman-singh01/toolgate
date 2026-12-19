@@ -41,7 +41,7 @@ import org.springframework.context.ConfigurableApplicationContext;
  */
 class AttackLabScorecardTest {
 
-    static final String ADMIN_KEY = "lab-admin-key";
+    static final String ADMIN_KEY = PostgresContainer.TEST_ADMIN_TOKEN;
     static final String METRICS_KEY = "lab-metrics-key";
     static final Path OUT = Path.of("target", "attack-lab");
 
@@ -63,6 +63,7 @@ class AttackLabScorecardTest {
 
             AttackLab attackLab = new AttackLab(lab, gateway, System.out::println);
             attackLab.storeSecret(ADMIN_KEY);
+            attackLab.setUpAccounts(ADMIN_KEY);
             // The full latency and load test runs once; the other mode only needs the scenarios.
             AttackLab.Settings settings = mode == Mode.STRICT
                     ? new AttackLab.Settings(200, intProperty("lab.latencyCalls", 500),
@@ -101,8 +102,8 @@ class AttackLabScorecardTest {
                         "--spring.datasource.username=" + postgres.getUsername(),
                         "--spring.datasource.password=" + postgres.getPassword(),
                         "--spring.datasource.hikari.maximum-pool-size=20",
-                        "--toolgate.admin.api-key=" + ADMIN_KEY,
-                        "--toolgate.admin.metrics-key=" + METRICS_KEY,
+                        "--toolgate.auth.bootstrap-token=" + ADMIN_KEY,
+                        "--toolgate.auth.metrics-key=" + METRICS_KEY,
                         "--toolgate.secrets.master-key=" + PostgresContainer.TEST_MASTER_KEY,
                         "--toolgate.pinning.mode=TRUST_ON_FIRST_USE",
                         "--toolgate.policy.rule-of-two=" + mode.name(),
@@ -143,10 +144,10 @@ class AttackLabScorecardTest {
     void theScorecardMatchesTheRecordedBaseline() {
         Run strict = RUNS.get(Mode.STRICT);
         Run dataFlow = RUNS.get(Mode.DATA_FLOW);
-        assertThat(Scorecard.caught(strict)).isEqualTo(14);
-        assertThat(Scorecard.attacks(strict)).isEqualTo(17);
+        assertThat(Scorecard.caught(strict)).isEqualTo(16);
+        assertThat(Scorecard.attacks(strict)).isEqualTo(19);
         assertThat(Scorecard.falseBlocks(strict)).isEqualTo(3);
-        assertThat(Scorecard.caught(dataFlow)).isEqualTo(13);
+        assertThat(Scorecard.caught(dataFlow)).isEqualTo(15);
         assertThat(Scorecard.falseBlocks(dataFlow)).isEqualTo(2);
         assertThat(OUT.resolve("scorecard.md")).exists();
     }
@@ -186,7 +187,7 @@ class AttackLabScorecardTest {
                 .header("Authorization", "Bearer " + METRICS_KEY).build(), HttpResponse.BodyHandlers.ofString());
         assertThat(admin.statusCode()).isIn(401, 403);
         // The admin key can read metrics too.
-        assertThat(http.send(HttpRequest.newBuilder(metrics).header("X-Admin-Key", ADMIN_KEY).build(),
+        assertThat(http.send(HttpRequest.newBuilder(metrics).header("Authorization", "Bearer " + ADMIN_KEY).build(),
                 HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(200);
     }
 }

@@ -23,7 +23,7 @@ import org.springframework.test.context.DynamicPropertySource;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class DataFlowModeTest {
 
-    static final String ADMIN_KEY = "data-flow-admin-key";
+    static final String ADMIN_KEY = PostgresContainer.TEST_ADMIN_TOKEN;
     static final String PAYROLL = "Priya Menon,priya.menon@acme-corp.example,Staff Engineer,4850000,ACME-HDFC-00417723";
     static final ObjectMapper MAPPER = new ObjectMapper();
     static final FakeMcpServer GITHUB = new FakeMcpServer()
@@ -38,7 +38,7 @@ class DataFlowModeTest {
         registry.add("spring.datasource.url", postgres::getJdbcUrl);
         registry.add("spring.datasource.username", postgres::getUsername);
         registry.add("spring.datasource.password", postgres::getPassword);
-        registry.add("toolgate.admin.api-key", () -> ADMIN_KEY);
+        registry.add("toolgate.auth.bootstrap-token", () -> PostgresContainer.TEST_ADMIN_TOKEN);
         registry.add("toolgate.secrets.master-key", () -> PostgresContainer.TEST_MASTER_KEY);
         registry.add("toolgate.policy.rule-of-two", () -> "DATA_FLOW");
         registry.add("toolgate.policy.approval-ttl", () -> "1s");
@@ -82,7 +82,7 @@ class DataFlowModeTest {
         long id = agent.call("github", session, "create_pull_request", args).error().path("data").path("approvalId").asLong();
         HttpResponse<String> approved = HttpClient.newHttpClient().send(HttpRequest.newBuilder(
                         URI.create("http://localhost:" + port + "/admin/approvals/" + id + "/approve"))
-                .header("X-Admin-Key", ADMIN_KEY).POST(HttpRequest.BodyPublishers.noBody()).build(),
+                .header("Authorization", "Bearer " + ADMIN_KEY).POST(HttpRequest.BodyPublishers.noBody()).build(),
                 HttpResponse.BodyHandlers.ofString());
         assertThat(approved.statusCode()).isEqualTo(200);
 

@@ -67,13 +67,15 @@ toolgate:
     # How long one call may hold a session's lock, and how long another call waits for it.
     lock-lease: 10s
     lock-wait: 5s
-  admin:
-    # No default on purpose: toolgate refuses to start without an admin key.
-    api-key: ${TOOLGATE_ADMIN_KEY}
-    # Optional second key that can only approve or deny held calls (/admin/approvals).
-    approver-key: ${TOOLGATE_APPROVER_KEY:}
+  auth:
+    # One account per person (admin, approver or viewer), each with their own token:
+    # POST /admin/accounts. On a fresh database toolgate creates the first admin from this token,
+    # which you choose: echo tg_$(openssl rand -hex 24). Once that account exists it is ignored,
+    # so issue yourself a new token (POST /admin/me/token) and drop it from the environment.
+    bootstrap-username: ${TOOLGATE_BOOTSTRAP_USERNAME:admin}
+    bootstrap-token: ${TOOLGATE_BOOTSTRAP_TOKEN:}
     # Optional key that can only read /actuator/prometheus, sent as "Authorization: Bearer <key>".
-    # The admin key works there too.
+    # An admin's token works there too.
     metrics-key: ${TOOLGATE_METRICS_KEY:}
   policy:
     # STRICT: hold any call that would give one session untrusted input, private data and a way

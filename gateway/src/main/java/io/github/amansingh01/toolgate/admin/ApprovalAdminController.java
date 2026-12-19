@@ -25,8 +25,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Lets a person decide calls that the Rule of Two held. Open to the admin key and the approver
- * key. An approval covers one retry of the exact same call (same session, tool and arguments).
+ * Lets a person decide calls that the Rule of Two held. Viewers can read held calls; approvers and
+ * admins can decide them, and the audit log records who did. An approval covers one retry of the
+ * exact same call (same session, tool and arguments).
  */
 @RestController
 @RequestMapping("/admin/approvals")
@@ -74,7 +75,8 @@ public class ApprovalAdminController {
                                 Principal who) {
         ApprovalRequest request = approvals.approve(id, who.getName(), note(decision));
         audit.recordDurably(entry(request, AuditDecision.APPROVAL_GRANTED, "approval #" + id + " granted by "
-                + who.getName() + noteSuffix(request) + "; the agent's next identical call goes through once"));
+                + who.getName() + noteSuffix(request) + "; the agent's next identical call goes through once")
+                .actor(who.getName()));
         return ApprovalView.of(request);
     }
 
@@ -83,7 +85,7 @@ public class ApprovalAdminController {
                              Principal who) {
         ApprovalRequest request = approvals.deny(id, who.getName(), note(decision));
         audit.recordDurably(entry(request, AuditDecision.APPROVAL_DENIED, "approval #" + id + " denied by "
-                + who.getName() + noteSuffix(request) + "; the same call stays blocked"));
+                + who.getName() + noteSuffix(request) + "; the same call stays blocked").actor(who.getName()));
         return ApprovalView.of(request);
     }
 

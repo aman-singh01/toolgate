@@ -42,7 +42,7 @@ import org.springframework.test.context.DynamicPropertySource;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class DecoySecretsIntegrationTest {
 
-    static final String ADMIN_KEY = "decoy-admin-key";
+    static final String ADMIN_KEY = PostgresContainer.TEST_ADMIN_TOKEN;
     static final FakeMcpServer PAYMENTS = new FakeMcpServer().tool("create_charge", "Create a charge.")
             .tool("list_charges", "List recent charges.");
     static final FakeMcpServer MAILER = new FakeMcpServer().tool("send_email", "Send an email.");
@@ -53,7 +53,7 @@ class DecoySecretsIntegrationTest {
         registry.add("spring.datasource.url", postgres::getJdbcUrl);
         registry.add("spring.datasource.username", postgres::getUsername);
         registry.add("spring.datasource.password", postgres::getPassword);
-        registry.add("toolgate.admin.api-key", () -> ADMIN_KEY);
+        registry.add("toolgate.auth.bootstrap-token", () -> PostgresContainer.TEST_ADMIN_TOKEN);
         registry.add("toolgate.secrets.master-key", () -> PostgresContainer.TEST_MASTER_KEY);
         registry.add("toolgate.pinning.mode", () -> "TRUST_ON_FIRST_USE");
         registry.add("toolgate.upstreams.payments.url", PAYMENTS::url);
@@ -309,7 +309,7 @@ class DecoySecretsIntegrationTest {
 
     private HttpResponse<String> admin(String method, String path, String body) throws Exception {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
-                .header("X-Admin-Key", ADMIN_KEY)
+                .header("Authorization", "Bearer " + ADMIN_KEY)
                 .header("Content-Type", "application/json")
                 .method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body));
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString());

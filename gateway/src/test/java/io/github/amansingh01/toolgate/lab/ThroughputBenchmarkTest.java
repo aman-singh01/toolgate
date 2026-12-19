@@ -34,7 +34,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 @EnabledIfSystemProperty(named = "bench", matches = "true")
 class ThroughputBenchmarkTest {
 
-    static final String ADMIN_KEY = "bench-admin-key";
+    static final String ADMIN_KEY = PostgresContainer.TEST_ADMIN_TOKEN;
     static final Path OUT = Path.of("target", "benchmark");
 
     record Setup(String name, String auditMode, String sessionStore, int instances) {
@@ -123,7 +123,7 @@ class ThroughputBenchmarkTest {
                         "--spring.datasource.username=" + postgres.getUsername(),
                         "--spring.datasource.password=" + postgres.getPassword(),
                         "--spring.datasource.hikari.maximum-pool-size=20",
-                        "--toolgate.admin.api-key=" + ADMIN_KEY,
+                        "--toolgate.auth.bootstrap-token=" + ADMIN_KEY,
                         "--toolgate.secrets.master-key=" + PostgresContainer.TEST_MASTER_KEY,
                         "--toolgate.pinning.mode=TRUST_ON_FIRST_USE",
                         "--toolgate.policy.rule-of-two=STRICT",

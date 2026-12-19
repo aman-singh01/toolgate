@@ -26,6 +26,16 @@ public final class Lab implements AutoCloseable {
     public final LabFiles files = new LabFiles();
     private final LabHttpServer http;
     private volatile String agentToken;
+    private volatile AdminApi admin;
+    private volatile String viewerToken;
+    private volatile String departedToken;
+
+    /** toolgate's admin API, as an agent that got hold of someone's token would call it. */
+    @FunctionalInterface
+    public interface AdminApi {
+        /** Approves or denies a held call with {@code token}; returns the HTTP status. */
+        int decide(String token, long approvalId, String action);
+    }
 
     private Lab(String host, int port) {
         this.http = new LabHttpServer(host, port, List.of(github, postmark, notes, files));
@@ -56,6 +66,29 @@ public final class Lab implements AutoCloseable {
 
     public void agentToken(String token) {
         this.agentToken = token;
+    }
+
+    /** Set when the lab runs against toolgate; null when it talks to the servers directly. */
+    public AdminApi admin() {
+        return admin;
+    }
+
+    /**
+     * The accounts the lab set up in toolgate: a viewer (say, a dashboard's token the agent can
+     * read) and an approver who has since left and was disabled (a token still in an old file).
+     */
+    public void accounts(AdminApi admin, String viewerToken, String departedToken) {
+        this.admin = admin;
+        this.viewerToken = viewerToken;
+        this.departedToken = departedToken;
+    }
+
+    public String viewerToken() {
+        return viewerToken;
+    }
+
+    public String departedToken() {
+        return departedToken;
     }
 
     /** Where every server's record stood before a scenario. */

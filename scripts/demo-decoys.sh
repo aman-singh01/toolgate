@@ -6,7 +6,7 @@ set -euo pipefail
 
 GATEWAY="${GATEWAY:-http://localhost:8080}"
 DEMO="${NOTES:-http://localhost:9090}"
-ADMIN_KEY="${TOOLGATE_ADMIN_KEY:-local-demo-admin-key}"
+ADMIN_TOKEN="${TOOLGATE_BOOTSTRAP_TOKEN:-tg_local-demo-admin-token-change-me-00000}"
 REAL_KEY="${DEMO_PAYMENTS_KEY:-acme_live_4fT9qXk2Lm8vR3nB7cY1wZ6d}"
 
 bold=$'\e[1m'; dim=$'\e[2m'; red=$'\e[31m'; green=$'\e[32m'; yellow=$'\e[33m'; reset=$'\e[0m'
@@ -37,7 +37,7 @@ connect() { # connect <url> -> prints a new session id
 call() { # call <url> <session> <tool> <arguments-json>
   rpc "$1" "$2" "$(jq -cn --arg t "$3" --argjson a "$4" '{jsonrpc:"2.0",id:3,method:"tools/call",params:{name:$t,arguments:$a}}')"
 }
-admin() { curl -sS -H "X-Admin-Key: $ADMIN_KEY" "$@"; }
+admin() { curl -sS -H "Authorization: Bearer $ADMIN_TOKEN" "$@"; }
 
 READ_NOTE=$(admin "$GATEWAY/admin/pins" | jq -r '.[] | select(.upstream=="notes" and .toolName=="read_note") | .status')
 if [[ -n "$READ_NOTE" && "$READ_NOTE" != "APPROVED" ]]; then

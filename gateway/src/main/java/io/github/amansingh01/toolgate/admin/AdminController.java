@@ -32,7 +32,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Review queue and audit log. Every endpoint here needs the admin API key. */
+/** Review queue and audit log. Viewers can read; reviewing a pin takes an admin. */
 @RestController
 @RequestMapping("/admin")
 public class AdminController {
@@ -79,7 +79,7 @@ public class AdminController {
         ToolPin pin = pinning.approve(id, request.hash(), admin.getName());
         audit.recordDurably(AuditEntry.of(pin.getUpstream(), AuditDecision.ADMIN_APPROVED,
                         "approved version " + shortHash(pin.getPinnedHash()) + " by " + admin.getName())
-                .tool(pin.getToolName()));
+                .tool(pin.getToolName()).actor(admin.getName()));
         return PinSummary.of(pin);
     }
 
@@ -87,7 +87,7 @@ public class AdminController {
     public PinSummary reject(@PathVariable long id, Principal admin) {
         ToolPin pin = pinning.reject(id, admin.getName());
         audit.recordDurably(AuditEntry.of(pin.getUpstream(), AuditDecision.ADMIN_REJECTED, "rejected by " + admin.getName())
-                .tool(pin.getToolName()));
+                .tool(pin.getToolName()).actor(admin.getName()));
         return PinSummary.of(pin);
     }
 
@@ -97,6 +97,7 @@ public class AdminController {
                                   @RequestParam(required = false) String agentSession,
                                   @RequestParam(required = false) String tool,
                                   @RequestParam(required = false) AuditDecision decision,
+                                  @RequestParam(required = false) String actor,
                                   @RequestParam(defaultValue = "0") int page,
                                   @RequestParam(defaultValue = "50") int size) {
         // Decisions are stored in batches; wait for this instance's queue so the page is current.
@@ -117,6 +118,9 @@ public class AdminController {
             }
             if (decision != null) {
                 where.add(cb.equal(root.get("decision"), decision));
+            }
+            if (actor != null) {
+                where.add(cb.equal(root.get("actor"), actor));
             }
             return cb.and(where.toArray(Predicate[]::new));
         };

@@ -34,7 +34,7 @@ import org.springframework.context.ConfigurableApplicationContext;
  */
 class MultiInstanceIntegrationTest {
 
-    static final String ADMIN_KEY = "multi-admin-key";
+    static final String ADMIN_KEY = PostgresContainer.TEST_ADMIN_TOKEN;
     static final String PAYROLL = "name,email,bank_account\nPriya Menon,priya.menon@acme-corp.example,ACME-HDFC-00417723\n";
 
     static final FakeMcpServer GITHUB = new FakeMcpServer()
@@ -79,7 +79,7 @@ class MultiInstanceIntegrationTest {
         properties.put("spring.datasource.url", postgres.getJdbcUrl());
         properties.put("spring.datasource.username", postgres.getUsername());
         properties.put("spring.datasource.password", postgres.getPassword());
-        properties.put("toolgate.admin.api-key", ADMIN_KEY);
+        properties.put("toolgate.auth.bootstrap-token", PostgresContainer.TEST_ADMIN_TOKEN);
         properties.put("toolgate.secrets.master-key", PostgresContainer.TEST_MASTER_KEY);
         properties.put("toolgate.pinning.mode", "TRUST_ON_FIRST_USE");
         properties.put("toolgate.policy.rule-of-two", "STRICT");
@@ -182,6 +182,6 @@ class MultiInstanceIntegrationTest {
 
     private HttpResponse<String> admin(int port, String path) throws Exception {
         return http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
-                .header("X-Admin-Key", ADMIN_KEY).GET().build(), HttpResponse.BodyHandlers.ofString());
+                .header("Authorization", "Bearer " + ADMIN_KEY).GET().build(), HttpResponse.BodyHandlers.ofString());
     }
 }

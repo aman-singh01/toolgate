@@ -54,7 +54,11 @@ public class ProvenanceService {
      * The call may go ahead. {@code note} is added to the audit reason (labels, an approval used);
      * {@code wouldHold} is set in monitor mode when STRICT would have held it.
      */
-    public record Allowed(Ticket ticket, String note, String wouldHold) implements Gate {
+    public record Allowed(Ticket ticket, String note, String wouldHold, String approvedBy) implements Gate {
+
+        public Allowed(Ticket ticket, String note, String wouldHold) {
+            this(ticket, note, wouldHold, null);
+        }
     }
 
     /** The call is held. {@code outcome} is APPROVAL_REQUIRED or APPROVAL_DENIED. */
@@ -90,7 +94,7 @@ public class ProvenanceService {
                 grant(session, labels, upstream, tool, call);
                 ApprovalRequest a = approved.get();
                 String note = join(labelNote(labels), "approved by " + a.getDecidedBy() + " (approval #" + a.getId() + ")");
-                return new Allowed(new Ticket(agentSession, call, labels), note, null);
+                return new Allowed(new Ticket(agentSession, call, labels), note, null, a.getDecidedBy());
             }
             var denied = approvals.standingDenial(key);
             if (denied.isPresent()) {
