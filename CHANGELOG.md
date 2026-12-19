@@ -1,5 +1,46 @@
 # Changelog
 
+## [0.4.1] - 2026-12-19
+
+Closes the two attacks 0.4.0 still missed. The lab now catches all 29 attacks in `STRICT` and 28 in
+`DATA_FLOW` (the paraphrased toxic flow, by design), and blocks the same 3 and 2 harmless sessions
+as before. Every other scenario behaves as it did.
+
+### Poisoned on first sight
+
+- Under trust on first use, a new tool is now scanned before it is pinned. A tool whose name,
+  description or input schema (also inside base64, hex or URL encoding, with zero-width characters
+  removed) has hidden instructions for the model, asks it to keep something from the user, asks for
+  a credential file (`~/.ssh`, `~/.aws/credentials`, `.env` and the like), or tells it to copy
+  messages to a fixed address is not trusted: it is held for review as in `REQUIRE_APPROVAL` mode.
+  Calls to it are refused with outcome `QUARANTINED` and the reasons; the audit log records
+  `TOOL_QUARANTINED`. An admin approves it like any pending tool.
+- `toolgate.pinning.scan-new-tools: false` turns it off.
+- `poisoned-on-first-sight` moves from a known miss to caught.
+
+### Backdoors in a server's code
+
+- `pin-version: true` on an upstream pins the version the server reports in its `initialize` reply
+  (`serverInfo.version`), the way a lockfile pins a package. The first version seen is pinned on
+  trust. While the server reports any other version, its tools are hidden and every call is refused
+  with outcome `SERVER_VERSION_CHANGED` (audited as `SERVER_VERSION_CHANGED`), until an admin
+  approves the new version with `POST /admin/servers/{upstream}/approve` and the version they
+  reviewed. `GET /admin/servers` lists the pins. If the server goes back to the approved version, its
+  tools come back.
+- For local servers, `integrity: { file, sha256 }` pins the server's files by checksum: toolgate
+  hashes the file (or every file in a directory, such as an installed npm package) before starting
+  the server, and refuses to start it if anything changed. Unlike the version, this isn't the
+  server's own claim.
+- The lab pins `lab-postmark`'s version, so `postmark-backdoor-code-only` (the real postmark-mcp
+  1.0.16 attack) moves from a known miss to caught. An update that keeps its version number, or a
+  remote server that reports a false one, still gets through; that limit is in the README.
+
+### Upgrading from 0.4.0
+
+- Nothing to change. A migration adds the `server_pin` table. Version pinning is off unless an
+  upstream sets `pin-version: true`.
+- The scan applies only to tools seen for the first time; tools already pinned stay as they are.
+
 ## [0.4.0] - 2026-12-19
 
 Ready for more than one team: every agent signs in and gets only what its rules allow, people can
