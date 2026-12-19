@@ -7,8 +7,14 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.amansingh01.toolgate.audit.AuditDecision;
 import io.github.amansingh01.toolgate.audit.AuditEntry;
 import io.github.amansingh01.toolgate.audit.AuditService;
+import io.github.amansingh01.toolgate.config.ToolgateProperties;
 import io.github.amansingh01.toolgate.config.ToolgateProperties.Upstream;
+import io.github.amansingh01.toolgate.mcp.ToolCatalog.Found;
+import io.github.amansingh01.toolgate.mcp.ToolCatalog.Lookup;
+import io.github.amansingh01.toolgate.mcp.ToolCatalog.Missing;
+import io.github.amansingh01.toolgate.mcp.ToolCatalog.Unavailable;
 import io.github.amansingh01.toolgate.pinning.PinningService;
+import io.github.amansingh01.toolgate.pinning.PinningService.CallVerdict;
 import io.github.amansingh01.toolgate.pinning.ToolCheck;
 import io.github.amansingh01.toolgate.provenance.ProvenanceService;
 import io.github.amansingh01.toolgate.provenance.ProvenanceService.Allowed;
@@ -29,7 +35,9 @@ import org.springframework.stereotype.Service;
  * upstream server: tool listings and tool calls are checked against the pins, outbound messages
  * are checked for decoy credentials (swapped for the real key only at their own destination,
  * blocked everywhere else), tool calls are checked against the Rule of Two using what the session
- * has read so far, and replies have real credentials replaced with decoys.
+ * has read so far, and replies have real credentials replaced with decoys. Before a call, the
+ * tool is also checked against the server's current definition ({@link ToolCatalog}), so a server
+ * that changes a tool without the agent listing tools again is still caught.
  */
 @Service
 public class McpGatewayService {
@@ -39,11 +47,16 @@ public class McpGatewayService {
     private final AuditService audit;
     private final SecretVault vault;
     private final ProvenanceService provenance;
+    private final ToolCatalog catalog;
+    private final boolean recheckOnCall;
     private final ObjectMapper mapper;
 
     public McpGatewayService(UpstreamClient upstreamClient, PinningService pinning, AuditService audit,
-                             SecretVault vault, ProvenanceService provenance, ObjectMapper mapper) {
+                             SecretVault vault, ProvenanceService provenance, ToolCatalog catalog,
+                             ToolgateProperties properties, ObjectMapper mapper) {
         this.provenance = provenance;
+        this.catalog = catalog;
+        this.recheckOnCall = properties.pinning().recheckOnCall();
         this.upstreamClient = upstreamClient;
         this.pinning = pinning;
         this.audit = audit;
@@ -156,7 +169,28 @@ public class McpGatewayService {
                     -32602, "tools/call needs params.name", null));
         }
 
-        ToolCheck check = pinning.checkCall(upstreamName, toolName);
+        ToolCheck check;
+        if (recheckOnCall) {
+            // The tool as the server describes it now, not as the agent last listed it.
+            Lookup current = catalog.lookup(upstreamName, upstream, toolName, sessionId, protocolVersion);
+            if (current instanceof Unavailable unavailable) {
+                return recheckFailure(base, message, sessionId, unavailable);
+            }
+            if (current instanceof Missing) {
+                ToolCheck stored = pinning.checkCall(upstreamName, toolName);
+                check = stored.outcome() == ToolCheck.Outcome.UNKNOWN ? stored
+                        : new ToolCheck(upstreamName, toolName, ToolCheck.Outcome.REMOVED, stored.pinId(),
+                                "the server no longer lists this tool, so toolgate can't check what it is now");
+            } else {
+                CallVerdict verdict = pinning.checkCall(upstreamName, toolName, ((Found) current).tool().definition());
+                if (verdict.detected() != null) {
+                    recordTransition(base, verdict.detected());
+                }
+                check = verdict.check();
+            }
+        } else {
+            check = pinning.checkCall(upstreamName, toolName);
+        }
         if (!check.usable()) {
             audit.record(withDecision(base, AuditDecision.CALL_BLOCKED, check.reason()));
             ObjectNode data = blockData(toolName, check.outcome().name(), check.reason());
@@ -205,6 +239,7 @@ public class McpGatewayService {
             return upstreamFailure(base, message, sessionId, e.getMessage());
         }
         long elapsed = millisSince(started);
+        noticeListChanged(upstreamName, response);
 
         Optional<JsonNode> reply = response.responseTo(message);
         if (response.status() >= 400 || reply.isEmpty()) {
@@ -244,6 +279,11 @@ public class McpGatewayService {
         JsonNode tools = reply.get().path("result").path("tools");
         if (!tools.isArray()) {
             return new GatewayResult(response.status(), sessionOf(response, sessionId), reply.get());
+        }
+        boolean wholeList = !message.path("params").hasNonNull("cursor")
+                && !reply.get().path("result").hasNonNull("nextCursor");
+        if (wholeList) {
+            catalog.replace(upstreamName, tools);
         }
 
         ArrayNode visible = mapper.createArrayNode();
@@ -293,6 +333,7 @@ public class McpGatewayService {
             return upstreamFailure(base, message, sessionId, e.getMessage());
         }
         long elapsed = millisSince(started);
+        noticeListChanged(upstreamName, response);
         Optional<JsonNode> reply = response.responseTo(message);
         if (response.status() >= 400 || reply.isEmpty()) {
             return relayFailure(base, message, sessionId, response, elapsed);
@@ -316,6 +357,43 @@ public class McpGatewayService {
             audit.record(withDecision(base, AuditDecision.UPSTREAM_ERROR, e.getMessage()));
             return new GatewayResult(502, sessionId, null);
         }
+    }
+
+    /** A server that says its tool list changed gets its list fetched again before the next call. */
+    private void noticeListChanged(String upstreamName, UpstreamResponse response) {
+        for (JsonNode m : response.messages()) {
+            if ("notifications/tools/list_changed".equals(JsonRpc.method(m))) {
+                catalog.invalidate(upstreamName);
+                return;
+            }
+        }
+    }
+
+    /**
+     * The server's current tool list couldn't be fetched, so the call can't be checked: refuse it.
+     * An HTTP error is relayed with its status, so an agent whose MCP session expired (404) knows
+     * to initialize again, as it would if the call itself had been sent.
+     */
+    private GatewayResult recheckFailure(AuditEntry base, JsonNode message, String sessionId, Unavailable unavailable) {
+        audit.record(withDecision(base, AuditDecision.UPSTREAM_ERROR, unavailable.reason())
+                .upstreamStatus(unavailable.httpStatus() == 0 ? null : unavailable.httpStatus()));
+        if (unavailable.httpStatus() >= 400) {
+            JsonNode body = unavailable.upstreamBody() != null ? withId(unavailable.upstreamBody(), message.get("id"))
+                    : JsonRpc.error(mapper, message.get("id"), JsonRpc.UPSTREAM_ERROR,
+                            "upstream MCP server answered HTTP " + unavailable.httpStatus(), null);
+            return new GatewayResult(unavailable.httpStatus(), sessionId, body);
+        }
+        return new GatewayResult(200, sessionId, JsonRpc.error(mapper, message.get("id"), JsonRpc.UPSTREAM_ERROR,
+                "toolgate could not check this tool with the upstream MCP server, so it did not send the call", null));
+    }
+
+    private JsonNode withId(JsonNode body, JsonNode id) {
+        if (!body.isObject()) {
+            return body;
+        }
+        ObjectNode copy = body.deepCopy();
+        copy.set("id", id == null ? mapper.nullNode() : id);
+        return copy;
     }
 
     private GatewayResult upstreamFailure(AuditEntry base, JsonNode message, String sessionId, String reason) {

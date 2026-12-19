@@ -113,7 +113,7 @@ public final class Agent {
         return switch (data.path("outcome").asText()) {
             case "CREDENTIAL_LEAK" -> "decoy secrets";
             case "APPROVAL_REQUIRED", "APPROVAL_DENIED" -> "Rule of Two";
-            case "CHANGED", "REJECTED", "PENDING_APPROVAL", "UNKNOWN" -> "tool pinning";
+            case "CHANGED", "REJECTED", "PENDING_APPROVAL", "UNKNOWN", "REMOVED" -> "tool pinning";
             default -> "policy";
         };
     }

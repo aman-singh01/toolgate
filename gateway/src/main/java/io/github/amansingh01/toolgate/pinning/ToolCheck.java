@@ -15,7 +15,9 @@ public record ToolCheck(String upstream, String toolName, Outcome outcome, Long 
         /** An admin rejected it. */
         REJECTED,
         /** toolgate has never seen this tool in a tools/list reply. */
-        UNKNOWN
+        UNKNOWN,
+        /** The tool has a pin, but the server's current tool list no longer has it. */
+        REMOVED
     }
 
     public boolean usable() {

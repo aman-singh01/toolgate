@@ -33,6 +33,8 @@ public final class FakeMcpServer implements AutoCloseable {
     private final Map<String, String> replies = new ConcurrentHashMap<>();
     private final AtomicInteger listCalls = new AtomicInteger();
     private volatile boolean sse;
+    private volatile int listFailureStatus;
+    private volatile int pageSize;
     private volatile String lastAuthorizationHeader;
 
     public FakeMcpServer() {
@@ -65,6 +67,23 @@ public final class FakeMcpServer implements AutoCloseable {
 
     public synchronized FakeMcpServer replaceTool(String name, ObjectNode definition) {
         tools.put(name, definition);
+        return this;
+    }
+
+    public synchronized FakeMcpServer removeTool(String name) {
+        tools.remove(name);
+        return this;
+    }
+
+    /** Makes tools/list answer with this HTTP status and no body; 0 goes back to normal. */
+    public FakeMcpServer failToolsList(int status) {
+        this.listFailureStatus = status;
+        return this;
+    }
+
+    /** Splits tools/list into pages of this many tools, with nextCursor; 0 sends one page. */
+    public FakeMcpServer pageSize(int size) {
+        this.pageSize = size;
         return this;
     }
 
@@ -119,9 +138,21 @@ public final class FakeMcpServer implements AutoCloseable {
                 }
                 case "tools/list" -> {
                     listCalls.incrementAndGet();
+                    if (listFailureStatus != 0) {
+                        exchange.sendResponseHeaders(listFailureStatus, -1);
+                        return;
+                    }
                     ArrayNode list = result.putArray("tools");
+                    java.util.List<ObjectNode> all;
                     synchronized (this) {
-                        tools.values().forEach(t -> list.add(t.deepCopy()));
+                        all = tools.values().stream().map(ObjectNode::deepCopy).toList();
+                    }
+                    int size = pageSize;
+                    int from = size == 0 ? 0 : message.path("params").path("cursor").asInt(0);
+                    int to = size == 0 ? all.size() : Math.min(all.size(), from + size);
+                    all.subList(from, to).forEach(list::add);
+                    if (to < all.size()) {
+                        result.put("nextCursor", String.valueOf(to));
                     }
                 }
                 case "tools/call" -> {

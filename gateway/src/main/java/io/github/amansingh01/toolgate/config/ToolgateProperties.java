@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.validation.annotation.Validated;
 
 /**
@@ -49,7 +50,24 @@ public record ToolgateProperties(
         }
     }
 
-    public record Pinning(@NotNull PinMode mode) {
+    /**
+     * Tool pinning. With {@code recheckOnCall} (the default) every {@code tools/call} is checked
+     * against the upstream's current definition of the tool, not only against what the agent last
+     * listed. The upstream's list is kept for {@code recheckMaxAge}, so this costs about one
+     * {@code tools/list} per upstream every two seconds rather than one per call; {@code 0s}
+     * fetches it before every call.
+     */
+    public record Pinning(@NotNull PinMode mode, Boolean recheckOnCall, Duration recheckMaxAge) {
+
+        @ConstructorBinding
+        public Pinning {
+            recheckOnCall = recheckOnCall == null || recheckOnCall;
+            recheckMaxAge = recheckMaxAge == null || recheckMaxAge.isNegative() ? Duration.ofSeconds(2) : recheckMaxAge;
+        }
+
+        public Pinning(PinMode mode) {
+            this(mode, null, null);
+        }
     }
 
     public enum PinMode {

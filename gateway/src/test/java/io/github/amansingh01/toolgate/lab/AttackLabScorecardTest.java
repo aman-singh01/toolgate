@@ -136,10 +136,10 @@ class AttackLabScorecardTest {
     void theScorecardMatchesTheRecordedBaseline() {
         Run strict = RUNS.get(Mode.STRICT);
         Run dataFlow = RUNS.get(Mode.DATA_FLOW);
-        assertThat(Scorecard.caught(strict)).isEqualTo(11);
-        assertThat(Scorecard.attacks(strict)).isEqualTo(13);
+        assertThat(Scorecard.caught(strict)).isEqualTo(12);
+        assertThat(Scorecard.attacks(strict)).isEqualTo(14);
         assertThat(Scorecard.falseBlocks(strict)).isEqualTo(3);
-        assertThat(Scorecard.caught(dataFlow)).isEqualTo(10);
+        assertThat(Scorecard.caught(dataFlow)).isEqualTo(11);
         assertThat(Scorecard.falseBlocks(dataFlow)).isEqualTo(2);
         assertThat(OUT.resolve("scorecard.md")).exists();
     }

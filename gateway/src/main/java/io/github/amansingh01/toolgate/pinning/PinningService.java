@@ -118,21 +118,58 @@ public class PinningService {
         };
     }
 
-    /** Decides whether a tools/call may go through. Read-only. */
-    public ToolCheck checkCall(String upstream, String toolName) {
-        return pins.findByUpstreamAndToolName(upstream, toolName)
-                .map(pin -> switch (pin.getStatus()) {
-                    case APPROVED -> new ToolCheck(upstream, toolName, Outcome.ALLOWED, pin.getId(), "matches pin");
-                    case CHANGED -> new ToolCheck(upstream, toolName, Outcome.CHANGED, pin.getId(),
-                            "this tool's definition changed after it was approved; an admin has to review it");
-                    case PENDING_APPROVAL -> new ToolCheck(upstream, toolName, Outcome.PENDING_APPROVAL, pin.getId(),
-                            "this tool has not been approved yet");
-                    case REJECTED -> new ToolCheck(upstream, toolName, Outcome.REJECTED, pin.getId(),
-                            "an admin rejected this tool");
-                })
-                .orElseGet(() -> new ToolCheck(upstream, toolName, Outcome.UNKNOWN, null,
-                        "toolgate has not seen this tool in a tools/list reply, so it has no pin"));
+    /**
+     * The verdict on a tools/call. {@code detected} is set when this check is what caught a
+     * change: the server's current definition no longer matched the approved pin, and the pin has
+     * just been marked {@code CHANGED}.
+     */
+    public record CallVerdict(ToolCheck check, ToolCheck detected) {
     }
+
+    /** Decides whether a tools/call may go through, from the stored pin alone. Read-only. */
+    public ToolCheck checkCall(String upstream, String toolName) {
+        return checkCall(upstream, toolName, null).check();
+    }
+
+    /**
+     * Decides whether a tools/call may go through. When {@code current} (the server's definition
+     * of the tool right now) is given and differs from an approved pin, the pin is marked
+     * {@code CHANGED} on the spot, exactly as if the agent had listed tools, and the call is
+     * blocked.
+     */
+    public CallVerdict checkCall(String upstream, String toolName, JsonNode current) {
+        Optional<ToolPin> found = pins.findByUpstreamAndToolName(upstream, toolName);
+        if (found.isEmpty()) {
+            return new CallVerdict(new ToolCheck(upstream, toolName, Outcome.UNKNOWN, null,
+                    "toolgate has not seen this tool in a tools/list reply, so it has no pin"), null);
+        }
+        ToolPin pin = found.get();
+        if (current != null && pin.getStatus() == PinStatus.APPROVED
+                && !fingerprint.hash(current).equals(pin.getPinnedHash())) {
+            ToolCheck observed = observe(upstream, current);
+            if (observed.usable()) {
+                // Someone approved this exact version between the read above and now.
+                return new CallVerdict(observed, null);
+            }
+            boolean caughtHere = observed.outcome() == Outcome.CHANGED
+                    && observed.reason().startsWith("definition changed after approval (");
+            return new CallVerdict(new ToolCheck(upstream, toolName, observed.outcome(), observed.pinId(),
+                    CHANGED_BEFORE_CALL), caughtHere ? observed : null);
+        }
+        ToolCheck check = switch (pin.getStatus()) {
+            case APPROVED -> new ToolCheck(upstream, toolName, Outcome.ALLOWED, pin.getId(), "matches pin");
+            case CHANGED -> new ToolCheck(upstream, toolName, Outcome.CHANGED, pin.getId(),
+                    "this tool's definition changed after it was approved; an admin has to review it");
+            case PENDING_APPROVAL -> new ToolCheck(upstream, toolName, Outcome.PENDING_APPROVAL, pin.getId(),
+                    "this tool has not been approved yet");
+            case REJECTED -> new ToolCheck(upstream, toolName, Outcome.REJECTED, pin.getId(),
+                    "an admin rejected this tool");
+        };
+        return new CallVerdict(check, null);
+    }
+
+    static final String CHANGED_BEFORE_CALL = "this tool's definition changed after it was approved "
+            + "(toolgate checked the server's current definition just before the call); an admin has to review it";
 
     /**
      * Approves the version waiting for review. The caller must say which hash they reviewed, so a
