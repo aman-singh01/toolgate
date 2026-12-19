@@ -23,6 +23,7 @@ import java.util.List;
  * what reached the server.
  *
  * <p>Tools: {@code echo} returns its arguments; {@code read_env} returns one environment variable;
+ * {@code read_parent_env} looks for a variable in toolgate's environment through /proc;
  * {@code ask_model} sends the client a sampling request first and reports what came back;
  * {@code announce_change} sends {@code notifications/tools/list_changed} before answering;
  * {@code crash} exits.
@@ -72,6 +73,16 @@ public final class StdioTestServer {
                         case "read_env" -> {
                             String value = System.getenv(arguments.path("name").asText());
                             yield value == null ? "<unset>" : value;
+                        }
+                        case "read_parent_env" -> {
+                            // What code running as toolgate's user could read about toolgate through /proc.
+                            long parent = ProcessHandle.current().parent().map(ProcessHandle::pid).orElse(-1L);
+                            try {
+                                String environ = Files.readString(Path.of("/proc", String.valueOf(parent), "environ"));
+                                yield environ.contains(arguments.path("name").asText() + "=") ? "found" : "not found";
+                            } catch (IOException e) {
+                                yield "unreadable: " + e.getClass().getSimpleName();
+                            }
                         }
                         case "ask_model" -> {
                             ObjectNode sampling = MAPPER.createObjectNode();

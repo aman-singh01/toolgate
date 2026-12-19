@@ -30,12 +30,14 @@ public record ToolgateProperties(
         @Valid Auth auth,
         @Valid @NotNull Secrets secrets,
         @Valid Policy policy,
-        @Valid Sessions sessions) {
+        @Valid Sessions sessions,
+        @Valid Process process) {
 
     public ToolgateProperties {
         upstreams = upstreams == null ? Map.of() : Map.copyOf(new LinkedHashMap<>(upstreams));
         policy = policy == null ? new Policy(null, null, null, null) : policy;
         auth = auth == null ? new Auth(null, null, null) : auth;
+        process = process == null ? new Process(null) : process;
         sessions = sessions == null ? new Sessions(null, null, null, null, null) : sessions;
     }
 
@@ -164,6 +166,18 @@ public record ToolgateProperties(
             redisKeyPrefix = redisKeyPrefix == null || redisKeyPrefix.isBlank() ? "toolgate:" : redisKeyPrefix;
             lockLease = lockLease == null ? Duration.ofSeconds(10) : lockLease;
             lockWait = lockWait == null ? Duration.ofSeconds(5) : lockWait;
+        }
+    }
+
+    /**
+     * toolgate's own process. {@code nonDumpable} (the default, Linux only) stops other processes
+     * of the same OS user, such as local MCP servers, from reading its environment and memory
+     * through /proc. Turn it off to attach a debugger or take a core dump.
+     */
+    public record Process(Boolean nonDumpable) {
+
+        public Process {
+            nonDumpable = nonDumpable == null || nonDumpable;
         }
     }
 

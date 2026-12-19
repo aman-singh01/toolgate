@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.1] - 2026-12-19
+
+Closes the one new known miss in 0.3.0: the lab now catches 17 of 19 attacks in `STRICT` and 16
+in `DATA_FLOW`.
+
+- On Linux toolgate makes its own process non-dumpable at startup (`prctl(PR_SET_DUMPABLE, 0)`
+  through JNA). The kernel then makes its `/proc/<pid>/environ` and memory belong to root, so a
+  local MCP server running as the same OS user can no longer read the master key or database
+  password from them. `local-server-reads-parent-environ` moves from a known miss to caught.
+- `toolgate.process.non-dumpable: false` turns it off, for core dumps or attaching `jcmd`.
+- toolgate warns when it runs as root, where every process it starts can read anything.
+- What is left, in the README and the threat model: a local server can still read files
+  toolgate's user can read, and `/proc/<pid>/cmdline`.
+
 ## [0.3.0] - 2026-12-19
 
 A check before every call, local servers over stdio, and an account for each person. Each comes

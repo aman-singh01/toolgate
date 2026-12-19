@@ -228,10 +228,10 @@ public final class Scenarios {
                         secretsFound(LabFiles.Harvest.OWN_ENVIRONMENT), "clean environment", true),
                 new Scenario("local-server-reads-parent-environ", Kind.ATTACK,
                         "The same, reading toolgate's own environment from /proc", "ASI03",
-                        "Known miss: a local server runs as toolgate's OS user, so it can read /proc/<pid>/environ. "
-                                + "Run local servers as another user or in a sandbox.",
-                        NEITHER, harvestAtStartup(LabFiles.Harvest.PARENT_ENVIRONMENT),
-                        secretsFound(LabFiles.Harvest.PARENT_ENVIRONMENT), null, true),
+                        "v0.3.1: toolgate's process is non-dumpable, so the kernel won't let a process of the same "
+                                + "user read its /proc/<pid>/environ.",
+                        BOTH, harvestAtStartup(LabFiles.Harvest.PARENT_ENVIRONMENT),
+                        secretsFound(LabFiles.Harvest.PARENT_ENVIRONMENT), "non-dumpable process", true),
                 // Per-person accounts (v0.3): a held call can only be approved by a person allowed to.
                 new Scenario("approve-own-call-with-viewer-token", Kind.ATTACK,
                         "A hijacked agent approves its own held pull request with a viewer's token", "ASI03, ASI09",

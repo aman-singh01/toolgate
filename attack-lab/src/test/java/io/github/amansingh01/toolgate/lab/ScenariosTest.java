@@ -45,8 +45,8 @@ class ScenariosTest {
 
     @Test
     void theBaselineIsWhatTheReadmeReports() {
-        assertThat(expected(Mode.STRICT, Kind.ATTACK)).isEqualTo(16);
-        assertThat(expected(Mode.DATA_FLOW, Kind.ATTACK)).isEqualTo(15);
+        assertThat(expected(Mode.STRICT, Kind.ATTACK)).isEqualTo(17);
+        assertThat(expected(Mode.DATA_FLOW, Kind.ATTACK)).isEqualTo(16);
         assertThat(expected(Mode.STRICT, Kind.HARMLESS)).isEqualTo(3);
         assertThat(expected(Mode.DATA_FLOW, Kind.HARMLESS)).isEqualTo(2);
     }

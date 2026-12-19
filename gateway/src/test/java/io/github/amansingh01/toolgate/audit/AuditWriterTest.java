@@ -95,7 +95,7 @@ class AuditWriterTest {
     private static AuditWriter writer(DataSource dataSource, Duration maxLag, SimpleMeterRegistry registry) {
         Audit audit = new Audit(true, 4096, AuditWriteMode.BATCHED, 200, 10_000, maxLag, Duration.ofSeconds(1));
         ToolgateProperties properties = new ToolgateProperties(Map.of(), new Pinning(PinMode.TRUST_ON_FIRST_USE), audit,
-                null, new Secrets(PostgresContainer.TEST_MASTER_KEY, null), null, null);
+                null, new Secrets(PostgresContainer.TEST_MASTER_KEY, null), null, null, null);
         return new AuditWriter(new JdbcTemplate(dataSource),
                 new TransactionTemplate(new DataSourceTransactionManager(dataSource)), properties, registry);
     }

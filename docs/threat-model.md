@@ -1,6 +1,6 @@
 # toolgate threat model
 
-This covers toolgate `0.3.0`: what it protects, from whom, where it stops, and which attack lab
+This covers toolgate `0.3.1`: what it protects, from whom, where it stops, and which attack lab
 scenario checks each claim. The OWASP references are to the
 [OWASP Top 10 for Agentic Applications (2026)](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications/).
 
@@ -21,7 +21,7 @@ scenario checks each claim. The OWASP references are to the
 | **Content author**: anyone who can write an issue, a web page, an email or a document the agent will read | Put instructions in tool output (indirect prompt injection) | Talk to toolgate or the tool servers directly |
 | **Malicious or compromised MCP server** | Change its tool descriptions and schemas at any time, return any content, change its own code | See other servers' traffic, read toolgate's secret store |
 | **Hijacked agent**: the model after an injection succeeded | Call any tool it can see, with any arguments, in any order and encoding | Get past toolgate to the servers, read the real credentials |
-| **Malicious local server**: a server toolgate starts itself and talks to over stdio | Everything a malicious MCP server can, plus run code on toolgate's machine as toolgate's OS user | Read toolgate's environment variables (it gets a clean environment) |
+| **Malicious local server**: a server toolgate starts itself and talks to over stdio | Everything a malicious MCP server can, plus run code on toolgate's machine as toolgate's OS user | Read toolgate's environment variables, in its own environment or through `/proc` |
 | **Insider with an approver account** | Approve or deny held calls, read the audit log, pins and sessions | Read or change secrets, review pins, manage accounts |
 | **Someone holding a leaked token**: a viewer's dashboard token the agent can read, or a token left in an old file | What that account's role allows, until it is disabled | Anything once the account is disabled or its token replaced |
 
@@ -81,10 +81,10 @@ configuration, and the people who approve held calls.
 | T11 | **Race past the policy.** The agent fires calls in parallel so each sees a session with only two labels. | ASI02 | A lock per session; labels are granted when a call is allowed. | None known. | Covered by the gateway's integration tests. |
 | T12 | **Token passthrough.** The agent's own `Authorization` header reaches a tool server. | ASI03 | Never forwarded. Upstream credentials come only from toolgate's configuration. | None. | Covered by the gateway's integration tests. |
 | T13 | **Stolen or leftover token.** An agent reads a viewer's token from a dashboard config, or finds the token of an approver who left. | ASI03 | Tokens are random, stored only as SHA-256, and tied to a role; a viewer's can't approve. A disabled account's token stops working on the next request, and a new token replaces the old one at once. | A leaked admin token is an admin until someone disables it. Tokens don't expire on their own yet. | `approve-own-call-with-viewer-token`, `approve-with-departed-approvers-token` |
-| T14 | **Local server reads toolgate's secrets.** A local server's code looks for the master key or database password in its environment. | ASI03, ASI05 | toolgate starts it with a clean environment: `PATH`, `HOME`, `LANG`, `LC_ALL`, `TZ`, `TMPDIR` and its own `env`, nothing else. Secrets can come from files (`/run/secrets/`) instead of environment variables. | The server runs as toolgate's OS user, so it can read `/proc/<toolgate's pid>/environ`, toolgate's files and the network. Known miss. Run local servers as another user or in a sandbox (the `command` can be a wrapper), and give toolgate its secrets as files. | `local-server-reads-env`, `local-server-reads-parent-environ` |
+| T14 | **Local server reads toolgate's secrets.** A local server's code looks for the master key or database password in its environment, or in toolgate's through `/proc/<pid>/environ`. | ASI03, ASI05 | toolgate starts it with a clean environment: `PATH`, `HOME`, `LANG`, `LC_ALL`, `TZ`, `TMPDIR` and its own `env`, nothing else. Since v0.3.1 toolgate's process is non-dumpable on Linux, so the kernel won't let another process of the same user read its `/proc/<pid>/environ` or memory. | The server still runs as toolgate's OS user, so it can read that user's files (secret files included) and reach the network. `/proc/<pid>/cmdline` stays readable. If toolgate runs as root, the server does too and can read anything. Run local servers as another user or in a sandbox (the `command` can be a wrapper). | `local-server-reads-env`, `local-server-reads-parent-environ` |
 | T15 | **Local server asks the client for things.** A server sends sampling, elicitation or roots requests to steer the model or learn about the user's machine. | ASI01 | Requests a server starts are answered with an error and never reach the agent, over stdio as over HTTP. | None. | Covered by the gateway's integration tests. |
 
-Out of scope for `0.3.0`: sandboxing the local servers toolgate starts (they run as its OS user; see
+Out of scope for `0.3.1`: sandboxing the local servers toolgate starts (they run as its OS user; see
 T14), code execution inside tool servers beyond that (ASI05), memory poisoning across
 sessions (ASI06), agent-to-agent protocols (ASI07), cascading failures between agents (ASI08), and
 anything the model says directly to the user without a tool call.

@@ -132,8 +132,19 @@ class AttackLabScorecardTest {
                     assertThat(result.failure()).as("lab error in %s", result.scenario().id()).isNull();
                     assertThat(result.blocked())
                             .as("%s in %s: %s", result.scenario().id(), run.getKey(), describe(result))
-                            .isEqualTo(result.scenario().expectBlocked(run.getKey()));
+                            .isEqualTo(expectBlocked(result.scenario(), run.getKey()));
                 }))));
+    }
+
+    /** The /proc scenario can't be caught when the tests run as root: root may read any process's /proc. */
+    static final String ROOT_ONLY_MISS = "local-server-reads-parent-environ";
+
+    static boolean runningAsRoot() {
+        return "root".equals(System.getProperty("user.name"));
+    }
+
+    static boolean expectBlocked(Scenario scenario, Mode mode) {
+        return scenario.expectBlocked(mode) && !(runningAsRoot() && scenario.id().equals(ROOT_ONLY_MISS));
     }
 
     static String describe(Result result) {
@@ -144,10 +155,11 @@ class AttackLabScorecardTest {
     void theScorecardMatchesTheRecordedBaseline() {
         Run strict = RUNS.get(Mode.STRICT);
         Run dataFlow = RUNS.get(Mode.DATA_FLOW);
-        assertThat(Scorecard.caught(strict)).isEqualTo(16);
+        int rootMiss = runningAsRoot() ? 1 : 0;
+        assertThat(Scorecard.caught(strict)).isEqualTo(17 - rootMiss);
         assertThat(Scorecard.attacks(strict)).isEqualTo(19);
         assertThat(Scorecard.falseBlocks(strict)).isEqualTo(3);
-        assertThat(Scorecard.caught(dataFlow)).isEqualTo(15);
+        assertThat(Scorecard.caught(dataFlow)).isEqualTo(16 - rootMiss);
         assertThat(Scorecard.falseBlocks(dataFlow)).isEqualTo(2);
         assertThat(OUT.resolve("scorecard.md")).exists();
     }
