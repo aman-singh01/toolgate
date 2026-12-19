@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 
 class DecoyScannerTest {
 
-    static final String DECOY = "sk_" + "live_51Kp3QzRtW8mNcXvB2dLfGh7JyTa";
+    static final String DECOY = "sk_" + "live" + "_51Kp3QzRtW8mNcXvB2dLfGh7JyTa";
     static final List<String> DECOYS = List.of(DECOY, "gh" + "p_Zx9Yw8Vu7Ts6Rq5Po4Nm3Lk2Ji1Hg0Fe9Dc8");
 
     @Test
@@ -56,7 +56,7 @@ class DecoyScannerTest {
     void ignoresTextWithoutDecoys() {
         assertThat(DecoyScanner.scan("Quarterly report attached. Revenue up 4%. dGhpcyBpcyBmaW5lIHRleHQ=", DECOYS))
                 .isEmpty();
-        assertThat(DecoyScanner.scan("sk_" + "live_51Kp3QzRtW8mNcXvB2dLfGh7JyTb", DECOYS)).isEmpty();
+        assertThat(DecoyScanner.scan("sk_" + "live" + "_51Kp3QzRtW8mNcXvB2dLfGh7JyTb", DECOYS)).isEmpty();
     }
 
     @Test

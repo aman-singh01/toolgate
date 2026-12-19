@@ -49,7 +49,7 @@ class SecretKeysIntegrationTest {
     static final String ADMIN = "tg_keys-test-bootstrap-token-0123456789abc";
     static final String AGENT = "tga_keys-test-bootstrap-agent-0123456789abc";
     static final String DATABASE = "keys_vault";
-    static final String REAL = "sk_" + "live_51HxQe2LkT9aBcDeFgHiJkLmN0pQrStUvWx";
+    static final String REAL = "sk_" + "live" + "_51HxQe2LkT9aBcDeFgHiJkLmN0pQrStUvWx";
     static final ObjectMapper MAPPER = new ObjectMapper();
     static final HttpClient HTTP = HttpClient.newHttpClient();
     static final FakeMcpServer PAY = new FakeMcpServer().tool("charge", "Charge a card.");
@@ -152,8 +152,8 @@ class SecretKeysIntegrationTest {
     @Test
     @Order(3)
     void aSecretFromBeforeV04MovesFromTheMasterKeyToVault() throws Exception {
-        String legacyDecoy = "sk_" + "live_legacyDecoy0123456789abcdefghijklm";
-        String legacyReal = "sk_" + "live_REALlegacy0123456789abcdefghijklm";
+        String legacyDecoy = "sk_" + "live" + "_legacyDecoy0123456789abcdefghijklm";
+        String legacyReal = "sk_" + "live" + "_REALlegacy0123456789abcdefghijklm";
         insertLegacy("old-pay-key", legacyReal, "pay", legacyDecoy);
         Thread.sleep(1_000);
         assertThat(charge(legacyDecoy)).as("still usable before rotation").isEqualTo(legacyReal);

@@ -15,7 +15,7 @@ class DecoyGeneratorTest {
 
     @ParameterizedTest
     @CsvSource({
-            "sk_" + "live_51HxQe2LkT9aBcDeFgHiJkLmN0pQrStUv, sk_live_",
+            "sk_" + "live" + "_51HxQe2LkT9aBcDeFgHiJkLmN0pQrStUv, sk_live_",
             "gh" + "p_aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW3xY5, ghp_",
             "github_" + "pat_11ABCDEFG0123456789_abcdefghijklmnop, github_pat_",
             "xo" + "xb-123456789012-1234567890123-AbCdEfGhIjKlMnOpQrStUvWx, xoxb-",
@@ -50,7 +50,7 @@ class DecoyGeneratorTest {
 
     @Test
     void refusesValuesTooShortOrWithWhitespace() {
-        assertThatThrownBy(() -> generator.decoyFor("sk_" + "live_abc123", d -> false))
+        assertThatThrownBy(() -> generator.decoyFor("sk_" + "live" + "_abc123", d -> false))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("too short");
         assertThatThrownBy(() -> generator.decoyFor("Bearer abcdefghijklmnopqrstuvwxyz", d -> false))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("whitespace");

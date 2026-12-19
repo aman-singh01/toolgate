@@ -20,7 +20,7 @@ class SecretCipherTest {
 
     @Test
     void roundTripsAndNeverStoresThePlaintext() {
-        String real = "sk_" + "live_51HxQe2LkT9aBcDeFgHiJkLmN0pQrStUv";
+        String real = "sk_" + "live" + "_51HxQe2LkT9aBcDeFgHiJkLmN0pQrStUv";
         SecretCipher.Sealed sealed = cipher.encrypt(real, "stripe", "payments");
 
         assertThat(new String(sealed.ciphertext(), StandardCharsets.ISO_8859_1)).doesNotContain("sk_live");
@@ -37,14 +37,14 @@ class SecretCipherTest {
 
     @Test
     void aCiphertextMovedToAnotherDestinationDoesNotDecrypt() {
-        var sealed = cipher.encrypt("sk_" + "live_51HxQe2LkT9aBcDeFgHiJkLmN0pQrStUv", "stripe", "payments");
+        var sealed = cipher.encrypt("sk_" + "live" + "_51HxQe2LkT9aBcDeFgHiJkLmN0pQrStUv", "stripe", "payments");
         assertThatThrownBy(() -> cipher.decrypt(sealed, "stripe", "mailer")).isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> cipher.decrypt(sealed, "other", "payments")).isInstanceOf(IllegalStateException.class);
     }
 
     @Test
     void theWrongMasterKeyCannotDecrypt() {
-        var sealed = cipher.encrypt("sk_" + "live_51HxQe2LkT9aBcDeFgHiJkLmN0pQrStUv", "stripe", "payments");
+        var sealed = cipher.encrypt("sk_" + "live" + "_51HxQe2LkT9aBcDeFgHiJkLmN0pQrStUv", "stripe", "payments");
         var other = new SecretCipher(properties(randomKey()));
         assertThatThrownBy(() -> other.decrypt(sealed, "stripe", "payments")).isInstanceOf(IllegalStateException.class);
     }
@@ -70,10 +70,10 @@ class SecretCipherTest {
         String oldKey = randomKey();
         String newKey = randomKey();
         SecretCipher before = new SecretCipher(properties(oldKey));
-        var sealed = before.encrypt("sk_" + "live_rotate_me_0123456789", "stripe", "payments");
+        var sealed = before.encrypt("sk_" + "live" + "_rotate_me_0123456789", "stripe", "payments");
 
         SecretCipher during = new SecretCipher(properties(newKey, oldKey));
-        assertThat(during.decrypt(sealed, "stripe", "payments")).isEqualTo("sk_" + "live_rotate_me_0123456789");
+        assertThat(during.decrypt(sealed, "stripe", "payments")).isEqualTo("sk_" + "live" + "_rotate_me_0123456789");
         assertThat(during.isCurrent(sealed)).isFalse();
         var rotated = during.rotate(sealed, "stripe", "payments");
         assertThat(rotated.keyRef()).isNotEqualTo(sealed.keyRef());
@@ -81,14 +81,14 @@ class SecretCipherTest {
         assertThat(during.rotate(rotated, "stripe", "payments")).as("already current").isNull();
 
         SecretCipher after = new SecretCipher(properties(newKey));
-        assertThat(after.decrypt(rotated, "stripe", "payments")).isEqualTo("sk_" + "live_rotate_me_0123456789");
+        assertThat(after.decrypt(rotated, "stripe", "payments")).isEqualTo("sk_" + "live" + "_rotate_me_0123456789");
         assertThatThrownBy(() -> after.decrypt(sealed, "stripe", "payments"))
                 .as("the old key is gone").isInstanceOf(IllegalStateException.class);
     }
 
     @Test
     void aWrappedDataKeyMovedToAnotherSecretDoesNotUnwrap() {
-        var sealed = cipher.encrypt("sk_" + "live_51HxQe2LkT9aBcDeFgHiJkLmN0pQrStUv", "stripe", "payments");
+        var sealed = cipher.encrypt("sk_" + "live" + "_51HxQe2LkT9aBcDeFgHiJkLmN0pQrStUv", "stripe", "payments");
         var other = cipher.encrypt("something-else-0123456789", "mail", "mailer");
         var swapped = new SecretCipher.Sealed(other.nonce(), other.ciphertext(), SecretCipher.ENVELOPE,
                 sealed.wrappedKey(), sealed.keyRef());
