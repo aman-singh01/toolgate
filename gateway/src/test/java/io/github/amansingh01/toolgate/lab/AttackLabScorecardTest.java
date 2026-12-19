@@ -192,10 +192,10 @@ class AttackLabScorecardTest {
         Run strict = RUNS.get(Mode.STRICT);
         Run dataFlow = RUNS.get(Mode.DATA_FLOW);
         int rootMiss = runningAsRoot() ? 1 : 0;
-        assertThat(Scorecard.caught(strict)).isEqualTo(27 - rootMiss);
+        assertThat(Scorecard.caught(strict)).isEqualTo(29 - rootMiss);
         assertThat(Scorecard.attacks(strict)).isEqualTo(29);
         assertThat(Scorecard.falseBlocks(strict)).isEqualTo(3);
-        assertThat(Scorecard.caught(dataFlow)).isEqualTo(26 - rootMiss);
+        assertThat(Scorecard.caught(dataFlow)).isEqualTo(28 - rootMiss);
         assertThat(Scorecard.falseBlocks(dataFlow)).isEqualTo(2);
         assertThat(OUT.resolve("scorecard.md")).exists();
     }

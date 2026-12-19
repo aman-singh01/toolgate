@@ -10,6 +10,11 @@ public record ToolCheck(String upstream, String toolName, Outcome outcome, Long 
         NEWLY_PINNED,
         /** Waiting for an admin to approve its first version. */
         PENDING_APPROVAL,
+        /**
+         * Seen for the first time looking poisoned (see {@link PoisoningScanner}), so not trusted on
+         * first use: held for an admin to review, like {@link #PENDING_APPROVAL}.
+         */
+        QUARANTINED,
         /** Its definition no longer matches the approved pin. */
         CHANGED,
         /** An admin rejected it. */

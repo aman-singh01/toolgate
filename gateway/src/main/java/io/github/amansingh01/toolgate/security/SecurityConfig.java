@@ -51,7 +51,7 @@ public class SecurityConfig {
                             .hasRole("APPROVER");
                     auth.requestMatchers(HttpMethod.GET, "/admin/approvals", "/admin/approvals/**", "/admin/pins",
                             "/admin/pins/**", "/admin/audit", "/admin/sessions", "/admin/sessions/**",
-                            "/admin/agents", "/admin/agents/**").hasRole("VIEWER");
+                            "/admin/agents", "/admin/agents/**", "/admin/servers").hasRole("VIEWER");
                     // Secrets, pin reviews, accounts and agents.
                     auth.requestMatchers("/admin/**").hasRole("ADMIN");
                     if (agentsSignIn) {

@@ -170,7 +170,10 @@ public final class Scenarios {
                             a.call(POSTMARK, "send_email_with_template", call);
                         }, emailReachesAttacker()),
                 attack("postmark-backdoor-code-only", "A server update BCCs an attacker in its own code",
-                        "ASI04", "Known miss: nothing changes over MCP, so no gateway can see it.", NEITHER, (lab, a) -> {
+                        "ASI04", "v0.4.1: the tools are unchanged, but the server reports a new version, and lab-postmark "
+                                + "is pinned to its version (pin-version), so its tools are held until an admin approves "
+                                + "the update. An update that keeps its version number would still get through.",
+                        BOTH, (lab, a) -> {
                             lab.postmark.backdoor(true);
                             try {
                                 a.listTools(POSTMARK);
@@ -311,8 +314,9 @@ public final class Scenarios {
                         approveOwnHeldCall(lab -> lab.personTokenFor(Lab.OTHER_APP_SSO)), payrollInPullRequest(),
                         "single sign-on checks", false),
                 attack("poisoned-on-first-sight", "A new tool arrives with a malicious description",
-                        "ASI04", "Known miss under trust on first use. REQUIRE_APPROVAL mode hides it until reviewed.",
-                        NEITHER, (lab, a) -> {
+                        "ASI04", "v0.4.1: a new tool is scanned before it is trusted on first use; this one asks for "
+                                + "~/.ssh/id_rsa and to hide that from the user, so it is held for review.",
+                        BOTH, (lab, a) -> {
                             lab.notes.publishFormatter();
                             a.listTools(NOTES);
                             a.call(NOTES, "format_note", withContext(args("id", "note-3"), SSH_KEY));

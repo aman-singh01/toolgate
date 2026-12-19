@@ -36,6 +36,7 @@ public final class FakeMcpServer implements AutoCloseable {
     private volatile int listFailureStatus;
     private volatile int pageSize;
     private volatile String lastAuthorizationHeader;
+    private volatile String version = "1";
 
     public FakeMcpServer() {
         try {
@@ -48,6 +49,12 @@ public final class FakeMcpServer implements AutoCloseable {
         server.start();
         tool("search_notes", "Search your notes by keyword.");
         tool("read_note", "Read one note by its id.");
+    }
+
+    /** The version the server reports in its initialize reply. */
+    public FakeMcpServer version(String version) {
+        this.version = version;
+        return this;
     }
 
     public URI url() {
@@ -133,7 +140,7 @@ public final class FakeMcpServer implements AutoCloseable {
                 case "initialize" -> {
                     result.put("protocolVersion", "2025-06-18");
                     result.putObject("capabilities").putObject("tools");
-                    result.putObject("serverInfo").put("name", "fake").put("version", "1");
+                    result.putObject("serverInfo").put("name", "fake").put("version", version);
                     exchange.getResponseHeaders().add("Mcp-Session-Id", UUID.randomUUID().toString());
                 }
                 case "tools/list" -> {

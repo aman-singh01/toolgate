@@ -147,6 +147,9 @@ public class LocalServers implements DisposableBean {
     }
 
     private LocalProcess start(Upstream upstream, String session) {
+        if (upstream.integrity() != null) {
+            LocalIntegrity.verify(upstream.integrity());
+        }
         ProcessBuilder builder = new ProcessBuilder(upstream.command());
         Map<String, String> env = builder.environment();
         env.clear();

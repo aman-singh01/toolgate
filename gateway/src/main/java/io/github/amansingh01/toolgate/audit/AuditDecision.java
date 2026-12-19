@@ -9,6 +9,8 @@ public enum AuditDecision {
     TOOL_PINNED,
     /** A new tool held back until an admin approves it. */
     TOOL_PENDING,
+    /** A new tool that looked poisoned, held for review instead of being pinned on trust. */
+    TOOL_QUARANTINED,
     /** A tool whose definition changed after approval (a possible rug pull). */
     TOOL_CHANGED,
     /** A tools/call allowed through. */
@@ -52,5 +54,9 @@ public enum AuditDecision {
     /** Someone tried to approve a call made by an agent they own. */
     SELF_APPROVAL_REFUSED,
     /** An admin moved the stored secrets to the key provider's newest key. */
-    SECRET_KEYS_ROTATED
+    SECRET_KEYS_ROTATED,
+    /** A server pinned to its version reported a version nobody approved; its tools are held. */
+    SERVER_VERSION_CHANGED,
+    /** A server pinned to its version reported the approved version again; its tools are usable. */
+    SERVER_VERSION_RESTORED
 }

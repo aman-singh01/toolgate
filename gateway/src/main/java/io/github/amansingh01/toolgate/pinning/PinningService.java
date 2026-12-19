@@ -33,10 +33,12 @@ public class PinningService {
     private final ToolgateProperties properties;
     private final Clock clock;
     private final ObjectMapper mapper;
+    private final PoisoningScanner scanner;
 
     public PinningService(ToolPinRepository pins, ToolFingerprint fingerprint, TransactionTemplate tx,
-                          ToolgateProperties properties, Clock clock, ObjectMapper mapper) {
+                          ToolgateProperties properties, Clock clock, ObjectMapper mapper, PoisoningScanner scanner) {
         this.mapper = mapper;
+        this.scanner = scanner;
         this.pins = pins;
         this.fingerprint = fingerprint;
         this.tx = tx;
@@ -49,11 +51,12 @@ public class PinningService {
         String name = tool.path("name").asText();
         String hash = fingerprint.hash(tool);
         String definition = fingerprint.canonicalJson(tool);
+        String poisoned = properties.pinning().scanNewTools() ? PoisoningScanner.summary(scanner.scan(tool)) : null;
 
         // Optimistic locking: concurrent sessions may observe the same tool at once.
         for (int attempt = 1; ; attempt++) {
             try {
-                return tx.execute(status -> observeOnce(upstream, name, hash, definition));
+                return tx.execute(status -> observeOnce(upstream, name, hash, definition, poisoned));
             } catch (ObjectOptimisticLockingFailureException e) {
                 if (attempt >= MAX_ATTEMPTS) {
                     throw e;
@@ -63,11 +66,15 @@ public class PinningService {
         }
     }
 
-    private ToolCheck observeOnce(String upstream, String name, String hash, String definition) {
+    /**
+     * {@code poisoned} is what {@link PoisoningScanner} found in this definition, or null. A new
+     * tool that looks poisoned is never pinned on trust: it waits for an admin, in either mode.
+     */
+    private ToolCheck observeOnce(String upstream, String name, String hash, String definition, String poisoned) {
         Instant now = clock.instant();
         Optional<ToolPin> existing = pins.findByUpstreamAndToolName(upstream, name);
         if (existing.isEmpty()) {
-            boolean trustOnFirstUse = properties.pinning().mode() == PinMode.TRUST_ON_FIRST_USE;
+            boolean trustOnFirstUse = properties.pinning().mode() == PinMode.TRUST_ON_FIRST_USE && poisoned == null;
             int inserted = trustOnFirstUse
                     ? pins.insertIfAbsent(upstream, name, PinStatus.APPROVED.name(), hash, definition,
                             null, null, now, now, AUTO_APPROVER)
@@ -75,6 +82,10 @@ public class PinningService {
                             hash, definition, now, null, null);
             ToolPin pin = pins.findByUpstreamAndToolName(upstream, name).orElseThrow();
             if (inserted == 1) {
+                if (poisoned != null) {
+                    return new ToolCheck(upstream, name, Outcome.QUARANTINED, pin.getId(),
+                            "first seen; " + QUARANTINE_REASON + poisoned);
+                }
                 return trustOnFirstUse
                         ? new ToolCheck(upstream, name, Outcome.NEWLY_PINNED, pin.getId(),
                                 "first seen; pinned on trust")
@@ -108,8 +119,10 @@ public class PinningService {
                 if (!pin.updatePending(hash, definition, now)) {
                     pins.touch(pin.getId(), now);
                 }
-                yield new ToolCheck(upstream, name, Outcome.PENDING_APPROVAL, pin.getId(),
-                        "waiting for an admin to approve it");
+                yield poisoned != null
+                        ? new ToolCheck(upstream, name, Outcome.QUARANTINED, pin.getId(), QUARANTINE_REASON + poisoned)
+                        : new ToolCheck(upstream, name, Outcome.PENDING_APPROVAL, pin.getId(),
+                                "waiting for an admin to approve it");
             }
             case REJECTED -> {
                 pins.touch(pin.getId(), now);
@@ -160,12 +173,31 @@ public class PinningService {
             case APPROVED -> new ToolCheck(upstream, toolName, Outcome.ALLOWED, pin.getId(), "matches pin");
             case CHANGED -> new ToolCheck(upstream, toolName, Outcome.CHANGED, pin.getId(),
                     "this tool's definition changed after it was approved; an admin has to review it");
-            case PENDING_APPROVAL -> new ToolCheck(upstream, toolName, Outcome.PENDING_APPROVAL, pin.getId(),
-                    "this tool has not been approved yet");
+            case PENDING_APPROVAL -> {
+                String poisoned = pendingLooksPoisoned(pin);
+                yield poisoned != null
+                        ? new ToolCheck(upstream, toolName, Outcome.QUARANTINED, pin.getId(), QUARANTINE_REASON + poisoned)
+                        : new ToolCheck(upstream, toolName, Outcome.PENDING_APPROVAL, pin.getId(),
+                                "this tool has not been approved yet");
+            }
             case REJECTED -> new ToolCheck(upstream, toolName, Outcome.REJECTED, pin.getId(),
                     "an admin rejected this tool");
         };
         return new CallVerdict(check, null);
+    }
+
+    static final String QUARANTINE_REASON = "held for review because its definition looks poisoned: ";
+
+    /** What the scanner finds in the version waiting for review, or null. */
+    private String pendingLooksPoisoned(ToolPin pin) {
+        if (!properties.pinning().scanNewTools() || pin.getPendingDefinition() == null) {
+            return null;
+        }
+        try {
+            return PoisoningScanner.summary(scanner.scan(mapper.readTree(pin.getPendingDefinition())));
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     static final String CHANGED_BEFORE_CALL = "this tool's definition changed after it was approved "

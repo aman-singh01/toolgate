@@ -17,6 +17,8 @@ import io.github.amansingh01.toolgate.mcp.ToolCatalog.Missing;
 import io.github.amansingh01.toolgate.mcp.ToolCatalog.Unavailable;
 import io.github.amansingh01.toolgate.pinning.PinningService;
 import io.github.amansingh01.toolgate.pinning.PinningService.CallVerdict;
+import io.github.amansingh01.toolgate.pinning.ServerPinService;
+import io.github.amansingh01.toolgate.pinning.ServerPinService.Observed;
 import io.github.amansingh01.toolgate.pinning.ToolCheck;
 import io.github.amansingh01.toolgate.provenance.ProvenanceService;
 import io.github.amansingh01.toolgate.provenance.ProvenanceService.Allowed;
@@ -51,13 +53,16 @@ public class McpGatewayService {
     private final ProvenanceService provenance;
     private final ToolCatalog catalog;
     private final CallLimiter limiter;
+    private final ServerPinService serverPins;
     private final boolean recheckOnCall;
     private final ObjectMapper mapper;
 
     public McpGatewayService(UpstreamClient upstreamClient, PinningService pinning, AuditService audit,
                              SecretVault vault, ProvenanceService provenance, ToolCatalog catalog,
-                             CallLimiter limiter, ToolgateProperties properties, ObjectMapper mapper) {
+                             CallLimiter limiter, ServerPinService serverPins, ToolgateProperties properties,
+                             ObjectMapper mapper) {
         this.limiter = limiter;
+        this.serverPins = serverPins;
         this.provenance = provenance;
         this.catalog = catalog;
         this.recheckOnCall = properties.pinning().recheckOnCall();
@@ -184,6 +189,15 @@ public class McpGatewayService {
                             + " tool calls for this minute; try again in the next minute");
         }
 
+        // Server version pinning: a server reporting a version nobody approved has all its tools held.
+        Optional<String> serverHeld = upstream.pinVersion() ? serverPins.heldReason(upstreamName) : Optional.empty();
+        if (serverHeld.isPresent()) {
+            audit.record(withDecision(base, AuditDecision.CALL_BLOCKED, serverHeld.get()));
+            return new GatewayResult(200, sessionId, JsonRpc.error(mapper, message.get("id"),
+                    JsonRpc.BLOCKED_BY_POLICY, "toolgate blocked this call: " + serverHeld.get(),
+                    blockData(toolName, SERVER_VERSION_CHANGED, serverHeld.get())));
+        }
+
         ToolCheck check;
         if (recheckOnCall) {
             // The tool as the server describes it now, not as the agent last listed it.
@@ -305,7 +319,12 @@ public class McpGatewayService {
 
         ArrayNode visible = mapper.createArrayNode();
         List<String> hidden = new ArrayList<>();
+        Optional<String> serverHeld = upstream.pinVersion() ? serverPins.heldReason(upstreamName) : Optional.empty();
         for (JsonNode tool : tools) {
+            if (serverHeld.isPresent()) {
+                hidden.add(tool.path("name").asText() + " (server version not approved)");
+                continue;
+            }
             ToolCheck check = pinning.observe(upstreamName, tool);
             recordTransition(base, check);
             if (check.usable() && agent != null && !agent.rules().allowsTool(upstreamName, check.toolName())) {
@@ -331,6 +350,7 @@ public class McpGatewayService {
         AuditDecision decision = switch (check.outcome()) {
             case NEWLY_PINNED -> AuditDecision.TOOL_PINNED;
             case PENDING_APPROVAL -> check.reason().startsWith("first seen") ? AuditDecision.TOOL_PENDING : null;
+            case QUARANTINED -> check.reason().startsWith("first seen") ? AuditDecision.TOOL_QUARANTINED : null;
             case CHANGED -> check.reason().startsWith("definition changed after approval (")
                     ? AuditDecision.TOOL_CHANGED : null;
             default -> null;
@@ -359,6 +379,9 @@ public class McpGatewayService {
         }
         String newSession = sessionOf(response, sessionId);
         audit.record(base.session(newSession).upstreamStatus(response.status()).durationMs(elapsed));
+        if (upstream.pinVersion() && "initialize".equals(JsonRpc.method(message)) && reply.get().has("result")) {
+            noticeServerVersion(upstreamName, reply.get().get("result"), base.session(newSession));
+        }
         return new GatewayResult(response.status(), newSession, reply.get());
     }
 
@@ -375,6 +398,24 @@ public class McpGatewayService {
         } catch (UpstreamException e) {
             audit.record(withDecision(base, AuditDecision.UPSTREAM_ERROR, e.getMessage()));
             return new GatewayResult(502, sessionId, null);
+        }
+    }
+
+    static final String SERVER_VERSION_CHANGED = "SERVER_VERSION_CHANGED";
+
+    /** Records the version a pinned server reports as a session opens, and any change from the approved one. */
+    private void noticeServerVersion(String upstreamName, JsonNode result, AuditEntry base) {
+        Observed observed = serverPins.observe(upstreamName, result);
+        switch (observed.transition()) {
+            case PINNED -> audit.record(withDecision(base, AuditDecision.FORWARDED,
+                    "server version " + observed.reportedVersion() + " pinned on trust"));
+            case CHANGED -> audit.record(withDecision(base, AuditDecision.SERVER_VERSION_CHANGED,
+                    "server now reports version " + observed.reportedVersion() + "; approved version is "
+                            + observed.approvedVersion() + "; its tools are held until an admin approves the update"));
+            case RESTORED -> audit.record(withDecision(base, AuditDecision.SERVER_VERSION_RESTORED,
+                    "server reports the approved version " + observed.approvedVersion() + " again"));
+            case NONE -> {
+            }
         }
     }
 

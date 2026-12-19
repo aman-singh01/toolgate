@@ -138,10 +138,17 @@ public record ToolgateProperties(
             Map<String, String> headers,
             Duration timeout,
             Integer maxProcesses,
-            Duration idleTimeout) {
+            Duration idleTimeout,
+            Boolean pinVersion,
+            Integrity integrity) {
 
         @ConstructorBinding
         public Upstream {
+            pinVersion = pinVersion != null && pinVersion;
+            if (integrity != null && url != null) {
+                throw new IllegalArgumentException("integrity checks the files of a local server toolgate starts; "
+                        + "a remote server (url) can only be pinned to its version (pin-version)");
+            }
             command = command == null ? List.of() : List.copyOf(command);
             env = env == null ? Map.of() : Map.copyOf(env);
             headers = headers == null ? Map.of() : Map.copyOf(headers);
@@ -157,12 +164,12 @@ public record ToolgateProperties(
 
         /** A remote server over Streamable HTTP. */
         public Upstream(URI url, Map<String, String> headers, Duration timeout) {
-            this(url, null, null, null, headers, timeout, null, null);
+            this(url, null, null, null, headers, timeout, null, null, null, null);
         }
 
         /** A local server that toolgate starts and talks to over stdio. */
         public static Upstream local(List<String> command, Map<String, String> env, Duration timeout) {
-            return new Upstream(null, command, env, null, null, timeout, null, null);
+            return new Upstream(null, command, env, null, null, timeout, null, null, null, null);
         }
 
         public boolean isLocal() {
@@ -171,22 +178,36 @@ public record ToolgateProperties(
     }
 
     /**
+     * A local server's files, pinned by checksum: before starting the server toolgate hashes
+     * {@code file} (a jar, a script, a binary, or a directory such as an installed npm package)
+     * and refuses to start it if the SHA-256 is not {@code sha256}. Unlike a server's version,
+     * this is not the server's own claim.
+     */
+    public record Integrity(@NotNull String file, @NotNull String sha256) {
+    }
+
+    /**
      * Tool pinning. With {@code recheckOnCall} (the default) every {@code tools/call} is checked
      * against the upstream's current definition of the tool, not only against what the agent last
      * listed. The upstream's list is kept for {@code recheckMaxAge}, so this costs about one
      * {@code tools/list} per upstream every two seconds rather than one per call; {@code 0s}
      * fetches it before every call.
+     *
+     * <p>With {@code scanNewTools} (the default) a tool seen for the first time is checked for
+     * signs of tool poisoning ({@code PoisoningScanner}); one that looks poisoned is held for an
+     * admin to review instead of being pinned on trust.
      */
-    public record Pinning(@NotNull PinMode mode, Boolean recheckOnCall, Duration recheckMaxAge) {
+    public record Pinning(@NotNull PinMode mode, Boolean recheckOnCall, Duration recheckMaxAge, Boolean scanNewTools) {
 
         @ConstructorBinding
         public Pinning {
             recheckOnCall = recheckOnCall == null || recheckOnCall;
             recheckMaxAge = recheckMaxAge == null || recheckMaxAge.isNegative() ? Duration.ofSeconds(2) : recheckMaxAge;
+            scanNewTools = scanNewTools == null || scanNewTools;
         }
 
         public Pinning(PinMode mode) {
-            this(mode, null, null);
+            this(mode, null, null, null);
         }
     }
 

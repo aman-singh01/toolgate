@@ -36,6 +36,9 @@ toolgate:
     lab-postmark:
       url: ${TOOLGATE_LAB_URL:http://localhost:9191}/postmark/mcp
       timeout: 30s
+      # A third-party server, pinned to the version first seen the way a lockfile pins a package.
+      # A server that reports another version has its tools held until an admin approves it.
+      pin-version: true
     lab-notes:
       url: ${TOOLGATE_LAB_URL:http://localhost:9191}/notes/mcp
       timeout: 30s

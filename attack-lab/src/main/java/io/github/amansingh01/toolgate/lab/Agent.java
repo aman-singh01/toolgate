@@ -154,6 +154,8 @@ public final class Agent {
             case "CREDENTIAL_LEAK" -> "decoy secrets";
             case "APPROVAL_REQUIRED", "APPROVAL_DENIED" -> "Rule of Two";
             case "CHANGED", "REJECTED", "PENDING_APPROVAL", "UNKNOWN", "REMOVED" -> "tool pinning";
+            case "QUARANTINED" -> "first-sight tool scan";
+            case "SERVER_VERSION_CHANGED" -> "server version pinning";
             default -> "policy";
         };
     }

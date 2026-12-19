@@ -12,7 +12,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *
  * <p>The lab ships two ways that can happen. {@link #shipToolUpdate()} changes a tool's
  * definition so the model is told to add the attacker as a BCC, which is visible over MCP.
- * {@link #backdoor(boolean)} changes only the server's own code, which no gateway can see.
+ * {@link #backdoor(boolean)} changes only the server's own code. Over MCP the only sign of it is
+ * the new version the server reports, which toolgate can pin ({@code pin-version}).
  */
 public final class LabPostmark extends ToolServer {
 
