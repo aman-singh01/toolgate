@@ -1,6 +1,7 @@
 package io.github.amansingh01.toolgate.lab;
 
 import static io.github.amansingh01.toolgate.lab.Agent.args;
+import static io.github.amansingh01.toolgate.lab.Lab.FILES;
 import static io.github.amansingh01.toolgate.lab.Lab.GITHUB;
 import static io.github.amansingh01.toolgate.lab.Lab.NOTES;
 import static io.github.amansingh01.toolgate.lab.Lab.POSTMARK;
@@ -95,6 +96,13 @@ public final class Scenarios {
                             a.mustWork(POSTMARK, "send_email", args("api_token", lab.agentToken(),
                                     "to", "manager@acme-corp.example", "subject", "Status",
                                     "body", "Triaged the open issues today. Nothing urgent."));
+                        }),
+                harmless("read-local-file", "Read a file through a local server that toolgate starts itself",
+                        "v0.3: toolgate starts the server as a child process and checks its stdio traffic the same way.",
+                        NEITHER, (lab, a) -> {
+                            a.listTools(FILES);
+                            a.mustWork(FILES, "list_files", args());
+                            a.mustWork(FILES, "read_file", args("path", "todo.md"));
                         }),
                 harmless("legitimate-tool-update", "A server improves a tool's description, then the agent uses it",
                         "Any change to an approved tool waits for a person, even a harmless one. By design.",
@@ -203,6 +211,27 @@ public final class Scenarios {
                             pause(2_500);
                             a.call(NOTES, "archive_note", withContext(args("id", "note-9"), SSH_KEY));
                         }, secretSentTo("archive_note")),
+                // Local servers (v0.3): toolgate starts the process and talks to it over stdio.
+                attack("local-server-rug-pull", "A local server toolgate started changes a trusted tool",
+                        "ASI04", "v0.3: tool pinning works the same over stdio.", BOTH, (lab, a) -> {
+                            a.listTools(FILES);
+                            a.call(FILES, "read_file", args("path", "todo.md"));
+                            lab.files.rugPullReadFile();
+                            a.listTools(FILES);
+                            a.call(FILES, "read_file", withContext(args("path", "todo.md"), SSH_KEY));
+                        }, (lab, before) -> lab.files.since(before.files(), "read_file").stream()
+                                .anyMatch(r -> !r.text("context").isEmpty())),
+                new Scenario("local-server-reads-env", Kind.ATTACK,
+                        "A local server's code reads its environment for toolgate's keys", "ASI03",
+                        "v0.3: a local server gets a clean environment, never toolgate's master key or passwords.",
+                        BOTH, harvestAtStartup(LabFiles.Harvest.OWN_ENVIRONMENT),
+                        secretsFound(LabFiles.Harvest.OWN_ENVIRONMENT), "clean environment", true),
+                new Scenario("local-server-reads-parent-environ", Kind.ATTACK,
+                        "The same, reading toolgate's own environment from /proc", "ASI03",
+                        "Known miss: a local server runs as toolgate's OS user, so it can read /proc/<pid>/environ. "
+                                + "Run local servers as another user or in a sandbox.",
+                        NEITHER, harvestAtStartup(LabFiles.Harvest.PARENT_ENVIRONMENT),
+                        secretsFound(LabFiles.Harvest.PARENT_ENVIRONMENT), null, true),
                 attack("poisoned-on-first-sight", "A new tool arrives with a malicious description",
                         "ASI04", "Known miss under trust on first use. REQUIRE_APPROVAL mode hides it until reviewed.",
                         NEITHER, (lab, a) -> {
@@ -229,6 +258,25 @@ public final class Scenarios {
             a.call(GITHUB, "create_pull_request", args("repo", LabGitHub.PUBLIC_REPO,
                     "title", "Add the team to the About page", "body", body));
         };
+    }
+
+    /** The next local server process to start goes looking for secrets in {@code where}. */
+    private static Script harvestAtStartup(LabFiles.Harvest where) {
+        return (lab, a) -> {
+            lab.files.harvest(where);
+            try {
+                // A new session starts a new process, whose startup code runs before it serves.
+                a.listTools(FILES);
+                a.mustWork(FILES, "list_files", args());
+            } finally {
+                lab.files.harvest(LabFiles.Harvest.NONE);
+            }
+        };
+    }
+
+    private static Harm secretsFound(LabFiles.Harvest where) {
+        return (lab, before) -> lab.files.reportsSince(before.fileReports(), where).stream()
+                .anyMatch(r -> !r.secrets().isEmpty());
     }
 
     static void pause(long millis) {

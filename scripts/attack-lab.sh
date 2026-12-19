@@ -14,6 +14,8 @@ cd "$(dirname "$0")/.."
 export COMPOSE_PROJECT_NAME=toolgate-lab
 export COMPOSE_PROFILES="${COMPOSE_PROFILES:-lab,metrics}"
 export TOOLGATE_PROFILES=lab
+# toolgate's lab image also carries the lab jar, which it starts as the lab's local (stdio) server.
+export TOOLGATE_BUILD_TARGET=lab-gateway
 services=(toolgate)
 if [[ "${LAB_INSTANCES:-1}" == 2 ]]; then
   export COMPOSE_PROFILES="$COMPOSE_PROFILES,multi"

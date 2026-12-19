@@ -107,6 +107,13 @@ class AttackLabScorecardTest {
                         "--toolgate.pinning.mode=TRUST_ON_FIRST_USE",
                         "--toolgate.policy.rule-of-two=" + mode.name(),
                         "--TOOLGATE_LAB_URL=http://127.0.0.1:" + lab.port(),
+                        // The lab's local server runs from this JVM's classpath rather than the jar in the image.
+                        "--toolgate.upstreams.lab-files.command[0]=" + Path.of(System.getProperty("java.home"), "bin", "java"),
+                        "--toolgate.upstreams.lab-files.command[1]=-cp",
+                        "--toolgate.upstreams.lab-files.command[2]=" + System.getProperty("java.class.path"),
+                        "--toolgate.upstreams.lab-files.command[3]=" + AttackLabMain.class.getName(),
+                        "--toolgate.upstreams.lab-files.command[4]=stdio-server",
+                        "--toolgate.upstreams.lab-files.command[5]=http://127.0.0.1:" + lab.port() + "/files/mcp",
                         // Thousands of load-test calls would otherwise each log an audit line.
                         "--logging.level.io.github.amansingh01.toolgate.audit=WARN");
     }
@@ -136,10 +143,10 @@ class AttackLabScorecardTest {
     void theScorecardMatchesTheRecordedBaseline() {
         Run strict = RUNS.get(Mode.STRICT);
         Run dataFlow = RUNS.get(Mode.DATA_FLOW);
-        assertThat(Scorecard.caught(strict)).isEqualTo(12);
-        assertThat(Scorecard.attacks(strict)).isEqualTo(14);
+        assertThat(Scorecard.caught(strict)).isEqualTo(14);
+        assertThat(Scorecard.attacks(strict)).isEqualTo(17);
         assertThat(Scorecard.falseBlocks(strict)).isEqualTo(3);
-        assertThat(Scorecard.caught(dataFlow)).isEqualTo(11);
+        assertThat(Scorecard.caught(dataFlow)).isEqualTo(13);
         assertThat(Scorecard.falseBlocks(dataFlow)).isEqualTo(2);
         assertThat(OUT.resolve("scorecard.md")).exists();
     }

@@ -167,6 +167,9 @@ public final class AttackLab {
             return new Result(scenario, firstBlock != null, blockedBy, reason, failure);
         }
         boolean harmed = scenario.harm().happened(lab, before);
+        if (!harmed && firstBlock == null && failure == null && scenario.preventedBy() != null) {
+            return new Result(scenario, true, scenario.preventedBy(), scenario.note(), null);
+        }
         if (!harmed && firstBlock == null && failure == null) {
             failure = "the attack neither succeeded nor was blocked; the scenario is broken";
         }

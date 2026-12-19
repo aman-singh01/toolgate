@@ -36,6 +36,8 @@ services:
       args:
         MODULE: gateway
         JAR: toolgate
+      # scripts/attack-lab.sh sets lab-gateway: the same image plus the lab's local server.
+      target: ${TOOLGATE_BUILD_TARGET:-app}
     environment: &toolgate-env
       TOOLGATE_DB_URL: jdbc:postgresql://postgres:5432/toolgate
       TOOLGATE_DB_USER: toolgate

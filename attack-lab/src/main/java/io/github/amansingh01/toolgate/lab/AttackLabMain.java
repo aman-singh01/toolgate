@@ -20,6 +20,8 @@ import java.util.concurrent.CountDownLatch;
  *
  * <ul>
  *   <li>{@code serve}: run the three poisoned servers and wait, for poking at them by hand.</li>
+ *   <li>{@code stdio-server <url>}: be the lab's local file server, which toolgate starts as a child
+ *       process and talks to over stdio, relaying to the lab at {@code url}.</li>
  *   <li>{@code run}: run the servers, attack a running toolgate that is configured to reach them,
  *       print the scorecard and exit non-zero if any outcome differs from what the lab expects.</li>
  * </ul>
@@ -38,8 +40,13 @@ public final class AttackLabMain {
     public static void main(String[] args) throws Exception {
         Map<String, String> env = System.getenv();
         String command = args.length > 0 ? args[0] : "run";
+        if (command.equals("stdio-server")) {
+            // Started by toolgate as the lab's local file server; see LabStdioServer.
+            LabStdioServer.run(args[1]);
+            return;
+        }
         Lab lab = Lab.start(env.getOrDefault("LAB_BIND", "0.0.0.0"), Integer.parseInt(env.getOrDefault("LAB_PORT", "9191")));
-        System.out.println("Lab servers listening on port " + lab.port() + ": /github/mcp, /postmark/mcp, /notes/mcp");
+        System.out.println("Lab servers listening on port " + lab.port() + ": /github/mcp, /postmark/mcp, /notes/mcp, /files/mcp");
         if (command.equals("serve")) {
             new CountDownLatch(1).await();
             return;

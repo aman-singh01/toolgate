@@ -38,15 +38,55 @@ public record ToolgateProperties(
         sessions = sessions == null ? new Sessions(null, null, null, null, null) : sessions;
     }
 
-    /** One MCP server reachable through toolgate at {@code /mcp/{name}}. */
+    /**
+     * One MCP server reachable through toolgate at {@code /mcp/{name}}: either a remote server at
+     * {@code url} (Streamable HTTP), or a local server that toolgate starts itself from
+     * {@code command} and talks to over stdin and stdout.
+     *
+     * <p>A local server gets one process per agent session, started when the agent sends
+     * {@code initialize}. It does not inherit toolgate's environment, which holds the master key
+     * and the database password: it sees only {@code PATH}, {@code HOME}, {@code LANG},
+     * {@code LC_ALL}, {@code TZ} and {@code TMPDIR}, plus what {@code env} sets for it. At most
+     * {@code maxProcesses} run at once for one upstream, and a process with no calls for
+     * {@code idleTimeout} is stopped.
+     */
     public record Upstream(
-            @NotNull URI url,
+            URI url,
+            List<String> command,
+            Map<String, String> env,
+            String workingDir,
             Map<String, String> headers,
-            Duration timeout) {
+            Duration timeout,
+            Integer maxProcesses,
+            Duration idleTimeout) {
 
+        @ConstructorBinding
         public Upstream {
+            command = command == null ? List.of() : List.copyOf(command);
+            env = env == null ? Map.of() : Map.copyOf(env);
             headers = headers == null ? Map.of() : Map.copyOf(headers);
             timeout = timeout == null ? Duration.ofSeconds(30) : timeout;
+            maxProcesses = maxProcesses == null || maxProcesses <= 0 ? 20 : maxProcesses;
+            idleTimeout = idleTimeout == null || idleTimeout.isNegative() || idleTimeout.isZero()
+                    ? Duration.ofMinutes(10) : idleTimeout;
+            if ((url == null) == command.isEmpty()) {
+                throw new IllegalArgumentException("an upstream needs either a url (a remote MCP server) "
+                        + "or a command (a local server toolgate starts), not both and not neither");
+            }
+        }
+
+        /** A remote server over Streamable HTTP. */
+        public Upstream(URI url, Map<String, String> headers, Duration timeout) {
+            this(url, null, null, null, headers, timeout, null, null);
+        }
+
+        /** A local server that toolgate starts and talks to over stdio. */
+        public static Upstream local(List<String> command, Map<String, String> env, Duration timeout) {
+            return new Upstream(null, command, env, null, null, timeout, null, null);
+        }
+
+        public boolean isLocal() {
+            return url == null;
         }
     }
 

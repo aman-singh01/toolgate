@@ -1,6 +1,12 @@
 spring:
   application:
     name: toolgate
+  config:
+    # Secrets can also come from files, one per property (Docker and Kubernetes secrets):
+    # /run/secrets/toolgate.secrets.master-key holds the master key, and so on. Unlike environment
+    # variables, files don't show up in /proc/<pid>/environ, which a local MCP server running as
+    # the same OS user could read.
+    import: optional:configtree:${TOOLGATE_SECRETS_DIR:/run/secrets/}
   threads:
     virtual:
       enabled: true

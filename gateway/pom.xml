@@ -118,6 +118,10 @@
                         <!-- The test MCP servers use the JDK HTTP server; see LabHttpServer. -->
                         <sun.net.httpserver.nodelay>true</sun.net.httpserver.nodelay>
                     </systemPropertyVariables>
+                    <environmentVariables>
+                        <!-- Stands in for toolgate's own secrets: local MCP servers must never see it. -->
+                        <TOOLGATE_TEST_PARENT_SECRET>parent-only-secret</TOOLGATE_TEST_PARENT_SECRET>
+                    </environmentVariables>
                 </configuration>
             </plugin>
         </plugins>

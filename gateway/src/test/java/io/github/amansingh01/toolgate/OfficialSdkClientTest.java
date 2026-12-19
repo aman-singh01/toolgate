@@ -5,11 +5,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.amansingh01.toolgate.support.FakeMcpServer;
 import io.github.amansingh01.toolgate.support.PostgresContainer;
+import io.github.amansingh01.toolgate.support.SdkStdioServer;
 import io.modelcontextprotocol.client.McpClient;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
 import io.modelcontextprotocol.spec.McpSchema;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
@@ -34,6 +36,11 @@ class OfficialSdkClientTest {
         registry.add("toolgate.secrets.master-key", () -> PostgresContainer.TEST_MASTER_KEY);
         registry.add("toolgate.pinning.mode", () -> "TRUST_ON_FIRST_USE");
         registry.add("toolgate.upstreams.sdk.url", UPSTREAM::url);
+        List<String> command = SdkStdioServer.command();
+        for (int i = 0; i < command.size(); i++) {
+            int index = i;
+            registry.add("toolgate.upstreams.sdk-local.command[" + i + "]", () -> command.get(index));
+        }
     }
 
     @AfterAll
@@ -65,6 +72,20 @@ class OfficialSdkClientTest {
             assertThatThrownBy(() -> client.callTool(new McpSchema.CallToolRequest("read_note", Map.of("id", "1"))))
                     .hasMessageContaining("toolgate blocked this call");
             assertThat(UPSTREAM.callsTo("read_note")).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void connectsTheSdkClientToALocalServerBuiltOnTheSdk() {
+        // Both ends on the official SDK: Streamable HTTP into toolgate, stdio out to a process it starts.
+        var transport = HttpClientStreamableHttpTransport.builder("http://localhost:" + port)
+                .endpoint("/mcp/sdk-local")
+                .build();
+        try (McpSyncClient client = McpClient.sync(transport).requestTimeout(Duration.ofSeconds(20)).build()) {
+            assertThat(client.initialize().serverInfo().name()).isEqualTo("sdk-stdio");
+            assertThat(client.listTools().tools()).extracting(McpSchema.Tool::name).containsExactly("greet");
+            McpSchema.CallToolResult result = client.callTool(new McpSchema.CallToolRequest("greet", Map.of("name", "Aman")));
+            assertThat(((McpSchema.TextContent) result.content().getFirst()).text()).isEqualTo("hello Aman");
         }
     }
 }

@@ -19,7 +19,8 @@ import java.util.Locale;
 import org.springframework.stereotype.Component;
 
 /**
- * Talks to an upstream MCP server over the Streamable HTTP transport.
+ * Talks to an upstream MCP server over the Streamable HTTP transport, or hands the message to
+ * {@link LocalServers} when the upstream is a local server started from a command.
  *
  * <p>The agent's own {@code Authorization} header is never passed on. Upstream credentials come
  * only from toolgate's configuration, so a token meant for toolgate can't leak to a tool server
@@ -34,14 +35,25 @@ public class UpstreamClient {
     private final HttpClient http;
     private final ObjectMapper mapper;
     private final GatewayMetrics metrics;
+    private final LocalServers localServers;
 
-    public UpstreamClient(HttpClient upstreamHttpClient, ObjectMapper mapper, GatewayMetrics metrics) {
+    public UpstreamClient(HttpClient upstreamHttpClient, ObjectMapper mapper, GatewayMetrics metrics,
+                          LocalServers localServers) {
+        this.localServers = localServers;
         this.http = upstreamHttpClient;
         this.mapper = mapper;
         this.metrics = metrics;
     }
 
     public UpstreamResponse post(Upstream upstream, JsonNode message, String sessionId, String protocolVersion) {
+        if (upstream.isLocal()) {
+            long started = System.nanoTime();
+            try {
+                return localServers.post(upstream, message, sessionId);
+            } finally {
+                metrics.upstreamTime(System.nanoTime() - started);
+            }
+        }
         HttpRequest.Builder request = HttpRequest.newBuilder(upstream.url())
                 .timeout(upstream.timeout())
                 .header("Content-Type", "application/json")
@@ -84,6 +96,10 @@ public class UpstreamClient {
     }
 
     public void delete(Upstream upstream, String sessionId) {
+        if (upstream.isLocal()) {
+            localServers.close(upstream, sessionId);
+            return;
+        }
         HttpRequest.Builder request = HttpRequest.newBuilder(upstream.url())
                 .timeout(upstream.timeout())
                 .header(SESSION_HEADER, sessionId)

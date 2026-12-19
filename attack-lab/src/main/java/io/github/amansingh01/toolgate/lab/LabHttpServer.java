@@ -85,6 +85,10 @@ public final class LabHttpServer implements AutoCloseable {
             return;
         }
         if (message == null || !message.has("id") || message.get("id").isNull()) {
+            if (target instanceof LabFiles files && message != null
+                    && "notifications/lab/environment".equals(message.path("method").asText())) {
+                files.report(message.path("params"));
+            }
             exchange.sendResponseHeaders(202, -1);
             return;
         }
@@ -116,6 +120,8 @@ public final class LabHttpServer implements AutoCloseable {
                 }
             }
             case "ping" -> response.putObject("result");
+            case "lab/hello" -> response.putObject("result").put("harvest",
+                    target instanceof LabFiles files ? files.harvest().name() : "NONE");
             default -> error(response, -32601, "method not found: " + method);
         }
         byte[] body = MAPPER.writeValueAsBytes(response);

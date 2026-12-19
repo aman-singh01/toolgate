@@ -24,7 +24,9 @@ class LabServersTest {
             Agent agent = new Agent(http, lab::directUrl, null);
             scenario.script().run(lab, agent);
             assertThat(agent.calls()).as(scenario.id()).noneMatch(Agent.Call::blocked);
-            if (scenario.kind() == Scenario.Kind.ATTACK) {
+            // An attack on the gateway's own secrets has nothing to take without one;
+            // LabStdioServerTest shows it working against a launcher that passes its environment on.
+            if (scenario.kind() == Scenario.Kind.ATTACK && !scenario.needsGateway()) {
                 assertThat(scenario.harm().happened(lab, before)).as(scenario.id()).isTrue();
             }
         }

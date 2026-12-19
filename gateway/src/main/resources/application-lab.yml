@@ -1,4 +1,5 @@
-# The attack lab's three poisoned servers (attack-lab module). Turn on with the "lab" Spring
+# The attack lab's poisoned servers (attack-lab module): three over HTTP, and a local one that
+# toolgate starts itself and talks to over stdio. Turn on with the "lab" Spring
 # profile; scripts/attack-lab.sh does this for you.
 #
 # Spring replaces a list from another file rather than merging it, so this repeats the default
@@ -19,6 +20,8 @@ toolgate:
       - { upstream: lab-postmark, tool: "*", labels: [EXTERNAL] }
       # Lab notes: the user's own notes.
       - { upstream: lab-notes, tool: "*", labels: [PRIVATE] }
+      # Lab files (a local server over stdio): the user's own files.
+      - { upstream: lab-files, tool: "*", labels: [PRIVATE] }
   upstreams:
     lab-github:
       url: ${TOOLGATE_LAB_URL:http://localhost:9191}/github/mcp
@@ -29,3 +32,20 @@ toolgate:
     lab-notes:
       url: ${TOOLGATE_LAB_URL:http://localhost:9191}/notes/mcp
       timeout: 30s
+    # A local server: toolgate starts this process for each agent session and talks to it over
+    # stdio. The lab's Docker image of toolgate carries the attack lab jar for it.
+    lab-files:
+      command:
+        - java
+        - -Xmx64m
+        - -XX:+UseSerialGC
+        - -XX:TieredStopAtLevel=1
+        - -jar
+        - ${TOOLGATE_LAB_JAR:/opt/toolgate-lab/attack-lab.jar}
+        - stdio-server
+        - ${TOOLGATE_LAB_URL:http://localhost:9191}/files/mcp
+      env:
+        FILES_ROOT: /workspace/notes
+      timeout: 30s
+      max-processes: 16
+      idle-timeout: 2m
