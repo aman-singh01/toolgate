@@ -32,7 +32,10 @@ In scope:
 
 - a call that should have been held or blocked getting through (rug pulls, decoy leaks, the Rule of
   Two), outside the limits listed in the README
-- reading or changing secrets, pins, approvals or the audit log without the right key
+- reading or changing secrets, pins, approvals, accounts or the audit log without the right role,
+  or with a disabled account's token
+- a local server that toolgate starts getting hold of toolgate's own secrets in a way the README
+  doesn't already list
 - the real value of a stored secret reaching the agent or the wrong upstream
 
 Known limits are listed in the README and in [docs/threat-model.md](docs/threat-model.md). Those

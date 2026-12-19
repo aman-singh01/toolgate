@@ -182,7 +182,8 @@ public class McpGatewayService {
                         : new ToolCheck(upstreamName, toolName, ToolCheck.Outcome.REMOVED, stored.pinId(),
                                 "the server no longer lists this tool, so toolgate can't check what it is now");
             } else {
-                CallVerdict verdict = pinning.checkCall(upstreamName, toolName, ((Found) current).tool().definition());
+                ToolCatalog.CurrentTool tool = ((Found) current).tool();
+                CallVerdict verdict = pinning.checkCall(upstreamName, toolName, tool.definition(), tool.hash());
                 if (verdict.detected() != null) {
                     recordTransition(base, verdict.detected());
                 }

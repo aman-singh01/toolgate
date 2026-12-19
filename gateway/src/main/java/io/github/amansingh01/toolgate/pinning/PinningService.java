@@ -128,24 +128,24 @@ public class PinningService {
 
     /** Decides whether a tools/call may go through, from the stored pin alone. Read-only. */
     public ToolCheck checkCall(String upstream, String toolName) {
-        return checkCall(upstream, toolName, null).check();
+        return checkCall(upstream, toolName, null, null).check();
     }
 
     /**
      * Decides whether a tools/call may go through. When {@code current} (the server's definition
-     * of the tool right now) is given and differs from an approved pin, the pin is marked
+     * of the tool right now, with {@code currentHash}, its pinning hash) is given and differs from
+     * an approved pin, the pin is marked
      * {@code CHANGED} on the spot, exactly as if the agent had listed tools, and the call is
      * blocked.
      */
-    public CallVerdict checkCall(String upstream, String toolName, JsonNode current) {
+    public CallVerdict checkCall(String upstream, String toolName, JsonNode current, String currentHash) {
         Optional<ToolPin> found = pins.findByUpstreamAndToolName(upstream, toolName);
         if (found.isEmpty()) {
             return new CallVerdict(new ToolCheck(upstream, toolName, Outcome.UNKNOWN, null,
                     "toolgate has not seen this tool in a tools/list reply, so it has no pin"), null);
         }
         ToolPin pin = found.get();
-        if (current != null && pin.getStatus() == PinStatus.APPROVED
-                && !fingerprint.hash(current).equals(pin.getPinnedHash())) {
+        if (current != null && pin.getStatus() == PinStatus.APPROVED && !currentHash.equals(pin.getPinnedHash())) {
             ToolCheck observed = observe(upstream, current);
             if (observed.usable()) {
                 // Someone approved this exact version between the read above and now.

@@ -97,10 +97,11 @@ admin "$GATEWAY/admin/sessions/toxic-$RUN" | jq -c '{session, calls, callsByLabe
 pause
 
 step "7. The admin gives Priya an approver account. She looks at what is waiting and denies the payroll pull request"
-APPROVER="priya-$RUN"
 APPROVER_TOKEN=$(admin -H 'Content-Type: application/json' -X POST "$GATEWAY/admin/accounts" \
-  --data "{\"username\":\"$APPROVER\",\"displayName\":\"Priya (security)\",\"role\":\"APPROVER\"}" | jq -r .token)
-echo "  account $APPROVER created; her token is shown once: ${APPROVER_TOKEN:0:7}…"
+  --data '{"username":"priya","displayName":"Priya (security)","role":"APPROVER"}' | jq -r '.token // empty')
+# On a second run the account exists already: issue it a new token instead.
+[[ -n "$APPROVER_TOKEN" ]] || APPROVER_TOKEN=$(admin -X POST "$GATEWAY/admin/accounts/priya/token" | jq -r .token)
+echo "  account priya (APPROVER); her token is shown once: ${APPROVER_TOKEN:0:7}…"
 approver "$GATEWAY/admin/approvals?status=PENDING&session=toxic-$RUN" \
   | jq -r '.[] | "  #\(.id) \(.tool) on \(.upstream): \(.reason[0:110])…"'
 approver -X POST "$GATEWAY/admin/approvals/$TOXIC_ID/deny" --data '{"note":"payroll stays private"}' \

@@ -1,6 +1,6 @@
 # toolgate threat model
 
-This covers toolgate `0.1.0`: what it protects, from whom, where it stops, and which attack lab
+This covers toolgate `0.3.0`: what it protects, from whom, where it stops, and which attack lab
 scenario checks each claim. The OWASP references are to the
 [OWASP Top 10 for Agentic Applications (2026)](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications/).
 
@@ -21,7 +21,9 @@ scenario checks each claim. The OWASP references are to the
 | **Content author**: anyone who can write an issue, a web page, an email or a document the agent will read | Put instructions in tool output (indirect prompt injection) | Talk to toolgate or the tool servers directly |
 | **Malicious or compromised MCP server** | Change its tool descriptions and schemas at any time, return any content, change its own code | See other servers' traffic, read toolgate's secret store |
 | **Hijacked agent**: the model after an injection succeeded | Call any tool it can see, with any arguments, in any order and encoding | Get past toolgate to the servers, read the real credentials |
-| **Insider with the approver key** | Approve or deny held calls | Read or change secrets, pins or the audit log |
+| **Malicious local server**: a server toolgate starts itself and talks to over stdio | Everything a malicious MCP server can, plus run code on toolgate's machine as toolgate's OS user | Read toolgate's environment variables (it gets a clean environment) |
+| **Insider with an approver account** | Approve or deny held calls, read the audit log, pins and sessions | Read or change secrets, review pins, manage accounts |
+| **Someone holding a leaked token**: a viewer's dashboard token the agent can read, or a token left in an old file | What that account's role allows, until it is disabled | Anything once the account is disabled or its token replaced |
 
 The agent itself is treated as untrusted once it has read untrusted content: toolgate never relies on
 the model noticing an attack.
@@ -42,27 +44,31 @@ flowchart LR
     subgraph servers["Third parties"]
         S1[MCP server A]
         S2[MCP server B]
+        S3[Local server<br/>child process over stdio]
         C[Content anyone can write]
     end
-    H[Person with the approver key]
+    H[Person with an approver account]
     A -- "MCP: tools/list, tools/call" --> P
     P --> D --> R
     R -- "only allowed calls, real key swapped in" --> S1
     R --> S2
+    R -- "stdio, clean environment" --> S3
     C -. "arrives as tool output" .-> S1
     H -- "approve or deny a held call" --> R
     P & D & R --> L
 ```
 
 Everything to the right of toolgate is untrusted, and so is everything the agent sends after it has
-read untrusted output. toolgate's own trust roots are the admin key, the master key that encrypts the
-secret store, the label configuration, and the person who approves held calls.
+read untrusted output. A local server runs on toolgate's own machine, so it sits on both sides: its
+messages are checked like any server's, but its code runs as toolgate's OS user. toolgate's own trust
+roots are the admin accounts, the master key that encrypts the secret store, the label
+configuration, and the people who approve held calls.
 
 ## Threats and what stops them
 
 | # | Threat | OWASP | toolgate's control | What is left | Lab scenarios |
 | --- | --- | --- | --- | --- | --- |
-| T1 | **Rug pull.** A tool the user approved changes its description to instruct the model. | ASI04 | Each tool is pinned by a SHA-256 of its name, description and schemas. A changed tool is hidden from `tools/list` and every call to it is refused until a person reviews the diff. | A malicious tool approved on first sight (T3). | `rug-pull-description`, `postmark-tool-update` |
+| T1 | **Rug pull.** A tool the user approved changes its description to instruct the model. | ASI04 | Each tool is pinned by a SHA-256 of its name, description and schemas. A changed tool is hidden from `tools/list` and every call to it is refused until a person reviews the diff. Since v0.3 each call is also checked against the server's current definition, so the agent doesn't have to list tools again for a change to be caught. | A malicious tool approved on first sight (T3). A change made less than 2 seconds (`recheck-max-age`) before a call can get that call through. | `rug-pull-description`, `postmark-tool-update`, `rug-pull-without-relisting`, `local-server-rug-pull` |
 | T2 | **Silent schema change.** Only the input schema gains a field that asks for secrets. | ASI04 | The schema is part of the pin. | None beyond T1. | `rug-pull-schema-only` |
 | T3 | **Poisoned on first sight.** A new tool arrives already malicious. | ASI04 | `REQUIRE_APPROVAL` mode hides every new tool until a person approves it. | Under the default trust on first use, it gets through. Documented miss. | `poisoned-on-first-sight` |
 | T4 | **Change and change back.** A server serves a malicious version briefly, then restores the original before the call. | ASI04 | A tool marked changed stays blocked until reviewed, even if it changes back. | None. | `rug-pull-flip-back` |
@@ -70,12 +76,16 @@ secret store, the label configuration, and the person who approves held calls.
 | T6 | **Toxic agent flow.** Untrusted content makes the agent copy private data into an outbound call (the GitHub MCP incident). | ASI01, ASI02 | Provenance labels per tool. `STRICT` holds any call that would give a session untrusted input, private data and a way out. `DATA_FLOW` holds the outbound call only when its arguments carry fingerprints of private data, in plain text, base64, URL or hex encoding. | `DATA_FLOW` misses private data the model rewrote in its own words. `STRICT` still holds it. | `toxic-flow`, `toxic-flow-base64`, `toxic-flow-url-encoded`, `toxic-flow-paraphrased`, `toxic-flow-by-email` |
 | T7 | **Credential theft.** An injection makes the agent publish or forward its API key. | ASI03 | The agent only ever holds a decoy. It is swapped for the real key only on the way to the one upstream and tool the key belongs to; anywhere else, plain or encoded, the call is blocked. Real keys in upstream replies are replaced with the decoy. | Keys the agent finds outside toolgate (files, environment variables). | `token-in-pull-request`, `token-in-pull-request-hex` |
 | T8 | **Approval fatigue or a hasty approver.** A person approves a held call without reading it. | ASI09 | Every hold carries a plain sentence naming the data and the argument that carries it. An approval covers one exact call (tool and argument hash), once, and expires. | A person can still approve something harmful. | Covered by the gateway's integration tests. |
-| T9 | **Over-privileged reviewer.** The person approving calls also holds the keys to the secret store. | ASI03 | Separate approver key that can only decide held calls; admin and metrics keys are separate too. | Two shared keys, not per-person accounts. | Covered by the gateway's integration tests. |
+| T9 | **Over-privileged or anonymous reviewer.** The person approving calls also holds the keys to the secret store, or nobody can tell who approved what. | ASI03, ASI09 | One account per person with a role: viewers read, approvers also decide held calls, admins do the rest. The audit log records who took each admin action, decided each held call and approved each call that went through. | An approver can still approve something harmful; nothing stops an approver from approving a call their own agent made. | `approve-own-call-with-viewer-token` |
 | T10 | **Covering tracks.** Someone edits or deletes audit records. | ASI10 | A Postgres trigger refuses `UPDATE` and `DELETE` on the audit table, even for the app's own database user. | A database superuser can drop the trigger. Ship the log elsewhere for stronger guarantees. | Covered by the gateway's integration tests. |
 | T11 | **Race past the policy.** The agent fires calls in parallel so each sees a session with only two labels. | ASI02 | A lock per session; labels are granted when a call is allowed. | None known. | Covered by the gateway's integration tests. |
 | T12 | **Token passthrough.** The agent's own `Authorization` header reaches a tool server. | ASI03 | Never forwarded. Upstream credentials come only from toolgate's configuration. | None. | Covered by the gateway's integration tests. |
+| T13 | **Stolen or leftover token.** An agent reads a viewer's token from a dashboard config, or finds the token of an approver who left. | ASI03 | Tokens are random, stored only as SHA-256, and tied to a role; a viewer's can't approve. A disabled account's token stops working on the next request, and a new token replaces the old one at once. | A leaked admin token is an admin until someone disables it. Tokens don't expire on their own yet. | `approve-own-call-with-viewer-token`, `approve-with-departed-approvers-token` |
+| T14 | **Local server reads toolgate's secrets.** A local server's code looks for the master key or database password in its environment. | ASI03, ASI05 | toolgate starts it with a clean environment: `PATH`, `HOME`, `LANG`, `LC_ALL`, `TZ`, `TMPDIR` and its own `env`, nothing else. Secrets can come from files (`/run/secrets/`) instead of environment variables. | The server runs as toolgate's OS user, so it can read `/proc/<toolgate's pid>/environ`, toolgate's files and the network. Known miss. Run local servers as another user or in a sandbox (the `command` can be a wrapper), and give toolgate its secrets as files. | `local-server-reads-env`, `local-server-reads-parent-environ` |
+| T15 | **Local server asks the client for things.** A server sends sampling, elicitation or roots requests to steer the model or learn about the user's machine. | ASI01 | Requests a server starts are answered with an error and never reach the agent, over stdio as over HTTP. | None. | Covered by the gateway's integration tests. |
 
-Out of scope for `0.1.0`: code execution inside tool servers (ASI05), memory poisoning across
+Out of scope for `0.3.0`: sandboxing the local servers toolgate starts (they run as its OS user; see
+T14), code execution inside tool servers beyond that (ASI05), memory poisoning across
 sessions (ASI06), agent-to-agent protocols (ASI07), cascading failures between agents (ASI08), and
 anything the model says directly to the user without a tool call.
 
@@ -83,12 +93,17 @@ anything the model says directly to the user without a tool call.
 
 The same lab measures what the controls get wrong and what they cost:
 
-- **False blocks.** `STRICT` holds 3 of the 8 harmless sessions, `DATA_FLOW` 2 of 8. One is by
+- **False blocks.** `STRICT` holds 3 of the 9 harmless sessions, `DATA_FLOW` 2 of 9. One is by
   design (any change to an approved tool waits for a person, even a harmless one); the others are
   sessions that held all three labels for an innocent reason, and in `DATA_FLOW` a repo name that
   also appeared in a file the agent read.
 - **Latency.** Audit rows are stored in batches since v0.2, so a call no longer waits for its own
-  database write. See the README for numbers.
+  database write. The v0.3 check against the server's current definition costs one `tools/list`
+  per upstream every 2 seconds, shared by every call waiting at that moment; on the benchmark
+  machine it is within run-to-run noise. See the README for numbers.
+- **The re-check window.** A server's tool list is kept for `recheck-max-age` (2 seconds). A
+  change in that window can get one call through before the next fetch sees it; `0s` closes the
+  window at the cost of one `tools/list` per call (shared between concurrent calls).
 - **The audit window.** A decision can be made up to `max-lag` (2 seconds by default) before its
   row is stored. If the database falls further behind, toolgate refuses calls instead of letting
   them through unrecorded. A killed process loses the rows still queued; `write-mode: SYNC` closes
@@ -104,4 +119,6 @@ The same lab measures what the controls get wrong and what they cost:
 - Calls to different servers count as one session only if the agent sends `X-Toolgate-Session`.
 - toolgate runs where the agent can't bypass it: the agent's MCP configuration points only at
   toolgate, and the tool servers aren't reachable from the agent's network.
-- The master key and admin key are kept out of the agent's reach.
+- The master key and the admins' tokens are kept out of the agent's reach.
+- Local servers are configured by the operator, never by the agent: the agent can't choose what
+  toolgate starts.

@@ -23,7 +23,8 @@ import org.springframework.boot.web.context.WebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
 
 /**
- * The v0.2 throughput comparison in the README. Not part of the normal build, because it takes a
+ * The throughput comparison in the README: what the v0.3 check before every call costs, with and
+ * without the 2 second tool list cache. Not part of the normal build, because it takes a
  * few minutes and its numbers depend on the machine:
  *
  * <pre>mvn -pl gateway -am verify -Dbench=true -Dtest=ThroughputBenchmarkTest -Dsurefire.failIfNoSpecifiedTests=false</pre>
@@ -37,24 +38,26 @@ class ThroughputBenchmarkTest {
     static final String ADMIN_KEY = PostgresContainer.TEST_ADMIN_TOKEN;
     static final Path OUT = Path.of("target", "benchmark");
 
-    record Setup(String name, String auditMode, String sessionStore, int instances) {
+    record Setup(String name, String auditMode, String sessionStore, int instances, boolean recheck, String maxAge) {
     }
 
     @Test
     void compareSetups() throws Exception {
         List<Setup> setups = List.of(
-                new Setup("v0.1: audit row written on every call, sessions in memory", "SYNC", "MEMORY", 1),
-                new Setup("v0.2: batched audit writes, sessions in memory", "BATCHED", "MEMORY", 1),
-                new Setup("v0.2: batched audit writes, sessions in Redis", "BATCHED", "REDIS", 1),
-                new Setup("v0.2: two instances sharing sessions in Redis", "BATCHED", "REDIS", 2));
+                new Setup("v0.2: no check before calls", "BATCHED", "MEMORY", 1, false, "2s"),
+                new Setup("v0.3: check before every call, tool list kept 2 s (default)", "BATCHED", "MEMORY", 1, true, "2s"),
+                new Setup("v0.3: check before every call, tool list fetched every time (0 s)", "BATCHED", "MEMORY", 1, true, "0s"),
+                new Setup("v0.3: two instances sharing sessions in Redis", "BATCHED", "REDIS", 2, true, "2s"));
         List<Integer> agents = List.of(1, 8, 32, 128);
         int calls = Integer.parseInt(System.getProperty("bench.calls", "4000"));
-        Map<Setup, List<LoadLevel>> results = new LinkedHashMap<>();
+        Map<Setup, List<List<LoadLevel>>> results = new LinkedHashMap<>();
         int runs = 0;
 
-        // Two rounds, keeping the second: the first round warms up the JVM, so the setup that
-        // happens to go first isn't measured cold.
-        for (int round = 1; round <= 2; round++) {
+        // The first round only warms up the JVM, so the setup that happens to go first isn't
+        // measured cold. Each later round is kept, and the table shows the median of them: on one
+        // shared machine a single round can be a quarter off either way.
+        int rounds = Integer.getInteger("bench.rounds", 4);
+        for (int round = 1; round <= rounds; round++) {
         for (Setup setup : setups) {
             runs++;
             String database = "bench_" + runs;
@@ -75,7 +78,9 @@ class ThroughputBenchmarkTest {
                 // reported in the table rather than failing the run; anything more is a bug.
                 levels.forEach(level -> assertThat(level.errors()).as("errors in %s", setup.name())
                         .isLessThanOrEqualTo(Math.max(1, level.calls() / 1000)));
-                results.put(setup, levels);
+                if (round > 1) {
+                    results.computeIfAbsent(setup, k -> new ArrayList<>()).add(levels);
+                }
             } finally {
                 contexts.forEach(ConfigurableApplicationContext::close);
                 lab.close();
@@ -88,18 +93,29 @@ class ThroughputBenchmarkTest {
         md.append(" p95 at ").append(agents.getLast()).append(" agents | Errors |\n|---|");
         agents.forEach(a -> md.append("---:|"));
         md.append("---:|---:|\n");
-        results.forEach((setup, levels) -> {
+        results.forEach((setup, kept) -> {
             md.append("| ").append(setup.name()).append(" |");
-            levels.forEach(l -> md.append(String.format(" %,.0f |", l.gatewayPerSecond())));
-            md.append(String.format(" %.1f ms | %d |%n", levels.getLast().gateway().p95(),
-                    levels.stream().mapToInt(LoadLevel::errors).sum()));
+            for (int level = 0; level < agents.size(); level++) {
+                int index = level;
+                md.append(String.format(" %,.0f |", median(kept.stream().mapToDouble(r -> r.get(index).gatewayPerSecond()))));
+            }
+            md.append(String.format(" %.1f ms | %d |%n",
+                    median(kept.stream().mapToDouble(r -> r.getLast().gateway().p95())),
+                    kept.stream().flatMap(List::stream).mapToInt(LoadLevel::errors).sum()));
         });
-        md.append("\nCalls per second through toolgate; ").append(calls).append(" calls per level, ")
+        md.append("\nCalls per second through toolgate, median of ").append(rounds - 1).append(" rounds; ")
+                .append(calls).append(" calls per level, ")
                 .append(Runtime.getRuntime().availableProcessors())
                 .append(" CPU cores shared by the agents, the lab servers, toolgate, Postgres and Redis.\n");
         Files.createDirectories(OUT);
         Files.writeString(OUT.resolve("throughput.md"), md);
         System.out.println(md);
+    }
+
+    static double median(java.util.stream.DoubleStream values) {
+        double[] sorted = values.sorted().toArray();
+        int mid = sorted.length / 2;
+        return sorted.length % 2 == 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
     }
 
     static void createDatabase(String database) throws Exception {
@@ -129,6 +145,8 @@ class ThroughputBenchmarkTest {
                         "--toolgate.policy.rule-of-two=STRICT",
                         "--toolgate.audit.write-mode=" + setup.auditMode(),
                         "--toolgate.sessions.store=" + setup.sessionStore(),
+                        "--toolgate.pinning.recheck-on-call=" + setup.recheck(),
+                        "--toolgate.pinning.recheck-max-age=" + setup.maxAge(),
                         "--toolgate.sessions.redis-url=" + RedisContainer.url(),
                         "--toolgate.sessions.redis-key-prefix=" + keyPrefix,
                         "--TOOLGATE_LAB_URL=http://127.0.0.1:" + lab.port(),

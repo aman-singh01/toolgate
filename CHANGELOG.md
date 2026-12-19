@@ -1,5 +1,64 @@
 # Changelog
 
+## [0.3.0] - 2026-12-19
+
+A check before every call, local servers over stdio, and an account for each person. Each comes
+with its own attacks in the lab: 19 attacks and 9 harmless sessions now, of which `STRICT` catches
+16 and blocks 3. Every scenario from 0.2 behaves as it did.
+
+### Checking each call against the server's current definition
+
+- Before a `tools/call`, toolgate compares the tool with what the server says it is now, not only
+  with what the agent last listed. A changed tool is marked `CHANGED` and blocked on the spot, and
+  a tool the server no longer lists is blocked (`REMOVED`).
+- Each server's tool list is kept for `toolgate.pinning.recheck-max-age` (2 s). When it is stale,
+  one fetch serves every call waiting at that moment, following `nextCursor`. A listing the agent
+  asked for refreshes it, and `notifications/tools/list_changed` drops it. `recheck-on-call: false`
+  turns the check off.
+- The check is an ordinary `tools/list` with a random numeric id on the agent's own MCP session.
+  If it fails, the call is refused; an HTTP error such as `404` is passed on.
+- In the benchmark (median of three rounds) the default costs about as much as the run-to-run
+  noise, and fetching before every call costs about 9% at one agent and nothing at 32 or more.
+
+### Local servers
+
+- An upstream can have a `command` (with `env`, `working-dir`, `max-processes`, `idle-timeout`)
+  instead of a `url`. toolgate starts one process per agent session and talks to it over stdio;
+  every message goes through the same checks as for a remote server.
+- The process gets a clean environment: `PATH`, `HOME`, `LANG`, `LC_ALL`, `TZ`, `TMPDIR` and its
+  own `env`. Requests it starts (sampling, elicitation, roots) are refused. Crashed, closed and idle
+  processes end their session.
+- Settings can come from files in `/run/secrets/` (`TOOLGATE_SECRETS_DIR`), which keeps secrets out
+  of `/proc/<pid>/environ`.
+- Tested with a server built on the official MCP Java SDK's stdio transport.
+
+### Accounts
+
+- **Breaking:** `TOOLGATE_ADMIN_KEY`, `TOOLGATE_APPROVER_KEY` and the `X-Admin-Key` header are gone.
+  Each person has an account (`/admin/accounts`) with the role `VIEWER`, `APPROVER` or `ADMIN`, and
+  sends `Authorization: Bearer <token>`. Set `TOOLGATE_BOOTSTRAP_TOKEN` to create the first admin on
+  a fresh database. A request with the old header gets a `401` that says what replaced it.
+- Tokens are `tg_` plus 43 random characters, shown once and stored as SHA-256. Disabling an
+  account or issuing a new token takes effect on the next request; the last admin can't be
+  disabled or demoted. `/admin/me` and `/admin/me/token` for everyone.
+- Approvers can now read the audit log, pins and sessions as well as held calls (the v0.2 approver
+  key reached held calls only), and viewers can read all of them without deciding anything.
+- The audit log has an `actor` column (filter with `/admin/audit?actor=`): who took each admin
+  action, decided each held call, and approved each call that went through.
+
+### Attack lab
+
+- New scenarios: `rug-pull-without-relisting`, `local-server-rug-pull`, `local-server-reads-env`,
+  `approve-own-call-with-viewer-token` and `approve-with-departed-approvers-token` (all caught), the
+  harmless `read-local-file`, and `local-server-reads-parent-environ`, a known miss: a local server
+  runs as toolgate's OS user and can read `/proc/<pid>/environ`.
+- The lab's local server is the attack lab jar itself (`attack-lab stdio-server`), which relays
+  stdio to the lab. toolgate's lab image (Docker target `lab-gateway`) carries it.
+
+### Not yet
+
+- Vault or a KMS for the master key, key rotation, and single sign-on: planned for 0.4.
+
 ## [0.2.0] - 2026-12-18
 
 Faster, and able to run as several instances behind a load balancer.
