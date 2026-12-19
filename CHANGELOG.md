@@ -1,5 +1,73 @@
 # Changelog
 
+## [0.4.0] - 2026-12-19
+
+Ready for more than one team: every agent signs in and gets only what its rules allow, people can
+sign in with the company's identity provider, and the key that protects stored secrets can live in
+Vault and rotate without downtime. The lab now runs 29 attacks and 10 harmless sessions; `STRICT`
+catches 27 and blocks 3, `DATA_FLOW` catches 26 and blocks 2. Every scenario from 0.3 behaves as it
+did, and the scorecard gets a "Secret keys" section.
+
+### Agent sign-in and per-agent rules
+
+- Every request to `/mcp` needs `Authorization: Bearer` with an agent token (`tga_...`) or an OAuth
+  access token, as the MCP authorization spec describes: toolgate checks the issuer's signature, the
+  expiry, and that the audience is toolgate's MCP address (`toolgate.agents.oauth`). A `401` points
+  to the protected resource metadata (RFC 9728), which names the authorization server.
+- Each agent has an owner and its own rules: the servers and tools it may use (`server/tool`
+  patterns) and a call limit per minute, counted in Redis when instances share it. `tools/list` shows
+  only its tools; anything else is refused and audited as `AGENT_REFUSED`.
+- An MCP session works only for the agent that opened it, and `X-Toolgate-Session` is kept apart per
+  agent, so one agent can't ride another's session or use its approvals. Session keys now start with
+  the agent's name.
+- `/admin/agents` creates, changes and disables agents and replaces their tokens. Audit rows and held
+  calls record the agent (`GET /admin/audit?agent=`).
+- `TOOLGATE_AGENT_BOOTSTRAP_TOKEN` creates a first agent that may use everything.
+- New lab attacks, all caught: `mcp-call-without-a-token`, `retired-agents-token`,
+  `agent-reaches-a-server-it-isnt-allowed`, `agent-calls-a-tool-it-isnt-allowed`,
+  `flood-past-the-call-limit`, `ride-another-agents-session`; and one harmless session,
+  `agent-within-its-rules`.
+
+### Single sign-on, expiring tokens, separation of duties
+
+- People can sign in with a JWT from the company's OpenID Connect provider (Google, Okta, Entra ID,
+  Keycloak): signature, issuer, expiry and audience are checked, and only a verified email names an
+  account. With groups configured, each sign-in sets the role and the first one creates the account.
+- toolgate tokens expire after `toolgate.auth.token-lifetime` (90 days); admins can give shorter ones
+  (`tokenLifetime`). An expired token gets a `401` that says so.
+- The owner of an agent may not approve its held calls (`403`, audited as `SELF_APPROVAL_REFUSED`);
+  another approver has to. `toolgate.policy.allow-self-approval` turns it off.
+- New lab attacks, all caught: `approve-own-agents-call-with-owners-token`,
+  `approve-with-an-expired-token`, `approve-with-a-forged-sso-token`,
+  `approve-with-an-sso-token-for-another-app`. The lab runs a pretend identity provider for them.
+
+### Keys that rotate, and Vault
+
+- Envelope encryption: each stored secret has its own data key, stored only wrapped by the key
+  provider. The name and server are bound into both, so a row pointed at another server never
+  decrypts.
+- `toolgate.secrets.provider: VAULT` wraps data keys with a HashiCorp Vault (or OpenBao) Transit key
+  that never leaves Vault; toolgate signs in with a token or AppRole and checks Vault at startup.
+  `LOCAL` (the default) uses the master key as before.
+- `POST /admin/secrets/rotate` re-wraps every data key with the newest key (Transit's rewrap with
+  Vault; `previous-master-keys` with the local key) while calls keep working. `GET /admin/secrets/keys`
+  shows what still needs moving. Secrets from before 0.4 keep working and move on the first rotation,
+  which is also how they move from the master key to Vault.
+- The lab's `STRICT` run keeps its secret in Vault and checks that a rotation under load refuses no
+  call, and that a row pointed at another server in the database never reaches it.
+
+### Upgrading from 0.3
+
+- Agents need a token: create one per agent with `POST /admin/agents`, or set
+  `TOOLGATE_AGENT_BOOTSTRAP_TOKEN` for a first agent. `toolgate.agents.require-sign-in: false` keeps
+  the old anonymous `/mcp`, without per-agent rules.
+- Session keys in the admin API and the audit log now start with the agent's name.
+- Existing people's tokens, the bootstrap admin's included, expire one `token-lifetime` after they
+  were issued. Issue new ones with `POST /admin/me/token`.
+- The bootstrap agent is owned by the bootstrap admin, so that admin can't approve its calls; set
+  `TOOLGATE_AGENT_BOOTSTRAP_OWNER` to someone else, or have another approver decide.
+- Run `POST /admin/secrets/rotate` once to give older secrets their own data keys.
+
 ## [0.3.1] - 2026-12-19
 
 Closes the one new known miss in 0.3.0: the lab now catches 17 of 19 attacks in `STRICT` and 16

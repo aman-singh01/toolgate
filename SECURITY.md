@@ -7,8 +7,9 @@ attack lab's scenarios that the scorecard doesn't count.
 
 | Version | Supported |
 | --- | --- |
-| 0.1.x | Yes |
-| Earlier commits | No |
+| 0.4.x | Yes |
+| 0.3.x | Security fixes until 0.5 |
+| Earlier versions and commits | No |
 
 ## Reporting a vulnerability
 
@@ -32,8 +33,13 @@ In scope:
 
 - a call that should have been held or blocked getting through (rug pulls, decoy leaks, the Rule of
   Two), outside the limits listed in the README
-- reading or changing secrets, pins, approvals, accounts or the audit log without the right role,
-  or with a disabled account's token
+- reading or changing secrets, pins, approvals, accounts, agents or the audit log without the right
+  role, or with a disabled account's or expired token, or with a single sign-on token that should
+  have been refused
+- using `/mcp` without a valid agent token, or beyond what the agent's rules allow (servers, tools,
+  call limits, another agent's session)
+- approving a call made by an agent you own
+- decrypting a stored secret without the key provider's key, or making a moved or copied row decrypt
 - a local server that toolgate starts getting hold of toolgate's own secrets in a way the README
   doesn't already list
 - the real value of a stored secret reaching the agent or the wrong upstream
