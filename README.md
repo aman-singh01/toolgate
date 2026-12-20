@@ -812,7 +812,7 @@ Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
 ## Tests
 
-199 tests, run with `mvn verify` (plus the throughput benchmark, which runs only when asked for):
+258 tests, run with `mvn verify` (plus the throughput benchmark, which runs only when asked for):
 
 - An agent built on the **official MCP Java SDK** client connects through toolgate, lists and calls tools, and gets blocked after a rug pull. Since v0.3 it also reaches a local server built on the SDK's stdio transport, which toolgate starts itself.
 - Integration tests against real Postgres (Testcontainers) and in-process fake MCP servers: rug-pull blocking, reviewer approve and reject, stale-hash approvals, SSE upstreams, unknown tools, require-approval mode, admin auth, the append-only trigger, JSON-RPC batch rejection, and the concurrency cases above.
