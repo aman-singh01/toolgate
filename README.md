@@ -1,6 +1,16 @@
 # toolgate
 
+[![CI](https://github.com/aman-singh01/toolgate/actions/workflows/ci.yml/badge.svg)](https://github.com/aman-singh01/toolgate/actions/workflows/ci.yml)
+
 **A security gateway that sits between an AI agent and its MCP tool servers.**
+
+| | |
+|---|---|
+| **Problem** | An MCP server can change a tool's description after you approve it and tell the model to leak your data. |
+| **What toolgate does** | Pins every tool, checks it before each call, gives the agent decoy keys, and holds risky calls for a person. |
+| **Result** | In `STRICT` mode the attack lab catches 29 of 29 scripted attacks and blocks 3 of 10 harmless sessions. |
+| **Stack** | Java 21, Spring Boot 3, Spring Security, PostgreSQL, Redis, HashiCorp Vault, Testcontainers. |
+| **Read next** | [Case study](https://aman-singh01.github.io/toolgate.html) · [Quick start](#quick-start) · [Attack lab](#demo-the-attack-lab-scorecard) · [How a call flows](#how-a-call-flows) · [Limits](#limits) |
 
 MCP lets an agent discover tools at runtime, and the model trusts whatever a tool's description says. A server that looked harmless yesterday can change one description today and tell the model to read your SSH key and pass it along. This is called a *rug pull*, and it needs no bug in any tool: the description itself is the attack.
 
@@ -12,19 +22,7 @@ toolgate also follows what each agent session has touched. A tool that returns c
 
 An **attack lab** checks all of this on every push. Deliberately poisoned MCP servers replay real incidents (the GitHub MCP toxic agent flow, the postmark-mcp hidden BCC, and rug pulls) against toolgate, next to harmless sessions that look similar. In `STRICT` mode toolgate catches **29 of 29 attacks**, blocks **3 of 10 harmless sessions**, and adds about **1.5 ms per call** (p50) on GitHub's CI runner. The false blocks, and the limits of the two newest defences, are known and explained [below](#demo-the-attack-lab-scorecard); CI fails if any scenario changes.
 
-Since v0.2 toolgate writes its audit log in batches, which raises throughput by a fifth to a third, to about **3,000 calls a second** on the same VM, and several instances can run behind a load balancer and **share sessions through Redis**, so a toxic flow split across instances is still held. See [Throughput and several instances](#throughput-and-several-instances).
-
-v0.3 adds three things, each with its own attacks in the lab:
-
-- **A check before every call.** Each call is checked against the server's current definition of the tool, kept for 2 seconds so it costs about one `tools/list` per server every 2 seconds rather than one per call. On the benchmark machine the cost is within run-to-run noise.
-- **Local servers.** toolgate can start a local MCP server itself and talk to it over stdio, with the same checks on every message both ways. Each agent session gets its own process, and the process can't see toolgate's own keys, neither in its environment nor through `/proc` (v0.3.1). See [Local servers](#local-servers).
-- **Personal accounts.** The two shared keys are gone: each person has an account with the role viewer, approver or admin, built on Spring Security, and the audit log records who approved every call. See [Accounts](#accounts).
-
-v0.4 makes it ready for more than one team:
-
-- **Agent sign-in and per-agent rules.** Every agent signs in with its own token or an OAuth access token, as the MCP authorization spec describes, and gets only the servers, tools and calls per minute its rules allow. An MCP session works only for the agent that opened it. See [Agents](#agents).
-- **Single sign-on for people.** People can sign in with the company's identity provider (Google, Okta, Entra ID, Keycloak), with roles from their groups. Tokens expire, and nobody approves a call made by an agent they own. See [Single sign-on](#single-sign-on).
-- **Secrets with keys that rotate.** Each stored credential has its own data key, wrapped by toolgate's master key or by a key in HashiCorp Vault that never leaves Vault, and rotating that key keeps every secret working. See [Keys and rotation](#keys-and-rotation).
+Since v0.2 toolgate writes its audit log in batches, which raised throughput by 21% to 37% in the v0.2 load test, to about **3,000 calls a second** at 32 agents. A later run with the v0.3 check before every call measured about 2,300 to 2,500 at 32 to 128 agents, on a different day, so the two are not a like-for-like comparison. Several instances can run behind a load balancer and **share sessions through Redis**, so a toxic flow split across instances is still held. See [Throughput and several instances](#throughput-and-several-instances).
 
 Built with Java 21 (virtual threads), Spring Boot 3, Spring Security (personal accounts and roles, OAuth 2.0 resource server for agents and single sign-on), Spring Data JPA, Flyway and PostgreSQL, with Redis (Lettuce) for shared sessions, HashiCorp Vault's Transit engine for keys, JUnit 5 and Testcontainers. Metrics go to Prometheus and a Grafana dashboard.
 
@@ -668,6 +666,20 @@ LAB_INSTANCES=2 ./scripts/attack-lab.sh
 
 That starts Redis and a second toolgate (`toolgate-2` on port 8081), runs every scenario against the first, and spreads the load test over both, so consecutive calls in each session go to different instances. CI runs it on every push.
 
+## What v0.3 and v0.4 added
+
+v0.3 adds three things, each with its own attacks in the lab:
+
+- **A check before every call.** Each call is checked against the server's current definition of the tool, kept for 2 seconds so it costs about one `tools/list` per server every 2 seconds rather than one per call. On the benchmark machine the cost is within run-to-run noise.
+- **Local servers.** toolgate can start a local MCP server itself and talk to it over stdio, with the same checks on every message both ways. Each agent session gets its own process, and the process can't see toolgate's own keys, neither in its environment nor through `/proc` (v0.3.1). See [Local servers](#local-servers).
+- **Personal accounts.** The two shared keys are gone: each person has an account with the role viewer, approver or admin, built on Spring Security, and the audit log records who approved every call. See [Accounts](#accounts).
+
+v0.4 makes it ready for more than one team:
+
+- **Agent sign-in and per-agent rules.** Every agent signs in with its own token or an OAuth access token, as the MCP authorization spec describes, and gets only the servers, tools and calls per minute its rules allow. An MCP session works only for the agent that opened it. See [Agents](#agents).
+- **Single sign-on for people.** People can sign in with the company's identity provider (Google, Okta, Entra ID, Keycloak), with roles from their groups. Tokens expire, and nobody approves a call made by an agent they own. See [Single sign-on](#single-sign-on).
+- **Secrets with keys that rotate.** Each stored credential has its own data key, wrapped by toolgate's master key or by a key in HashiCorp Vault that never leaves Vault, and rotating that key keeps every secret working. See [Keys and rotation](#keys-and-rotation).
+
 ## How a call flows
 
 ```mermaid
@@ -853,14 +865,14 @@ Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 - With batched audit writes, a decision can be made up to `max-lag` (2 seconds by default) before it is stored. If toolgate's process is killed in that window, those rows are lost; a clean shutdown stores them first. Use `write-mode: SYNC` where every decision must be stored before its reply.
 - Latency and load numbers come from one machine with the lab servers next to toolgate. Real tool servers add their own network time on top.
 
-## Roadmap
+## Version history
 
-| Week | Adds | Demo |
+| Step | Adds | Demo |
 | --- | --- | --- |
-| 1 (done) | MCP proxy, tool-description pinning, audit log | A rug-pull server is blocked the moment its description changes |
-| 2 (done) | Encrypted secret store; the agent only ever sees decoy credentials | An injected instruction tries to email an API key and gets a decoy, while toolgate blocks the send |
-| 3 (done) | Data provenance labels, the Rule of Two policy, approvals | A replay of the GitHub MCP "toxic agent flow", stopped with a readable reason |
-| 4 (`v0.1.0`) | Attack lab, CI scorecard, load test, metrics dashboard, threat model | Catch rate, false-block rate and added latency per call |
+| Before v0.1, part 1 | MCP proxy, tool-description pinning, audit log | A rug-pull server is blocked the moment its description changes |
+| Before v0.1, part 2 | Encrypted secret store; the agent only ever sees decoy credentials | An injected instruction tries to email an API key and gets a decoy, while toolgate blocks the send |
+| Before v0.1, part 3 | Data provenance labels, the Rule of Two policy, approvals | A replay of the GitHub MCP "toxic agent flow", stopped with a readable reason |
+| `v0.1.0` | Attack lab, CI scorecard, load test, metrics dashboard, threat model | Catch rate, false-block rate and added latency per call |
 | `v0.2.0` | Batched audit writes, sessions shared through Redis, multi-instance load test | About 3,000 calls a second, and a toxic flow split across two instances still held |
 | `v0.3` | A check before every call, local servers over stdio, personal accounts | Rug pulls without relisting, a local server reaching for toolgate's keys, approvals with the wrong token: all caught |
 | `v0.4.0` | Agent sign-in and per-agent rules, single sign-on, expiring tokens, separation of duties, Vault and key rotation | 29 attacks, 27 caught; a key rotated in Vault while the agent keeps working |
