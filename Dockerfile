@@ -3,7 +3,8 @@
 #   docker build --build-arg MODULE=demo-server --build-arg JAR=notes-server    -t notes-server .
 #   docker build --build-arg MODULE=attack-lab  --build-arg JAR=attack-lab-exec -t toolgate-attack-lab .
 #   (add --target lab-gateway to the gateway build for the attack lab's copy of toolgate)
-FROM maven:3.9-eclipse-temurin-21 AS build
+# The jars are the same on every processor, so a build for another one compiles on this machine's own.
+FROM --platform=$BUILDPLATFORM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /src
 COPY pom.xml .
 COPY gateway/pom.xml gateway/

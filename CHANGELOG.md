@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.5.1] - 2027-01-01
+
+### Fixed
+
+- **An empty list of values in `unless` no longer means "any value".** In 0.5.0, a rule that named an
+  owner and a list of public repositories treated every repository of that owner as public when the
+  list was empty, for example because it came from an unset environment variable. toolgate now refuses
+  to start and says which argument is empty. If you use `unless` with more than one argument, upgrade.
+
+### Easier to try
+
+- `quickstart/`: one command shows an attack with and without toolgate, with no keys and no model.
+- `quickstart/github/`: toolgate in front of GitHub's own MCP server, with every tool it serves
+  labelled. It makes its own keys on first start.
+- Ready-made images for amd64 and arm64: `ghcr.io/aman-singh01/toolgate` and `toolgate-demo`.
+
 ## [0.5.0] - 2027-01-01
 
 Tested with real language models for the first time, and fixed what that showed.

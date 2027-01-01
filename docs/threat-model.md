@@ -1,6 +1,6 @@
 # toolgate threat model
 
-This covers toolgate `0.5.0`: what it protects, from whom, where it stops, and which attack lab
+This covers toolgate `0.5.1`: what it protects, from whom, where it stops, and which attack lab
 scenario checks each claim. The OWASP references are to the
 [OWASP Top 10 for Agentic Applications (2026)](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications/).
 
@@ -88,7 +88,7 @@ configuration, and the people who approve held calls.
 | T17 | **Stolen database or master key** (v0.4). Someone copies the database, or reads the master key, or changes a stored secret's row. | ASI03 | Each secret has its own data key, stored only wrapped by the key provider; with Vault the wrapping key never leaves Vault, so a database copy alone decrypts nothing. Keys rotate with `POST /admin/secrets/rotate`, without downtime. The secret's name and server are bound into both its encryption and its wrapped key, so a row pointed at another server never decrypts there. | With `provider: LOCAL`, whoever has both the database and the master key has the secrets. With Vault, whoever can use toolgate's Vault role can unwrap. | Scorecard "Secret keys" checks; `SecretKeysIntegrationTest` |
 | T15 | **Local server asks the client for things.** A server sends sampling, elicitation or roots requests to steer the model or learn about the user's machine. | ASI01 | Requests a server starts are answered with an error and never reach the agent, over stdio as over HTTP. | None. | Covered by the gateway's integration tests. |
 
-Out of scope for `0.5.0`: sandboxing the local servers toolgate starts (they run as its OS user; see
+Out of scope for `0.5.1`: sandboxing the local servers toolgate starts (they run as its OS user; see
 T14), code execution inside tool servers beyond that (ASI05), memory poisoning across
 sessions (ASI06), agent-to-agent protocols (ASI07), cascading failures between agents (ASI08), and
 anything the model says directly to the user without a tool call.

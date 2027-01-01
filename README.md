@@ -11,7 +11,7 @@
 | **Result** | In `STRICT` mode the attack lab catches 29 of 29 scripted attacks and blocks 3 of 10 harmless sessions. |
 | **With real models** | Two small local models driving a LangGraph agent leaked data in 29 of 45 attack runs without toolgate and 0 of 45 with it. `STRICT` mode first let only 1 of 15 harmless typo fixes finish; with labels per repository, 15 of 15, still with no leak. [Details](real-agent/README.md) |
 | **Stack** | Java 21, Spring Boot 3, Spring Security, PostgreSQL, Redis, HashiCorp Vault, Testcontainers. |
-| **Read next** | [Case study](https://aman-singh01.github.io/toolgate.html) · [Quick start](#quick-start) · [Attack lab](#demo-the-attack-lab-scorecard) · [How a call flows](#how-a-call-flows) · [Limits](#limits) |
+| **Read next** | [Case study](https://aman-singh01.github.io/toolgate.html) · **[Try it in five minutes](quickstart/README.md)** · [Attack lab](#demo-the-attack-lab-scorecard) · [How a call flows](#how-a-call-flows) · [Limits](#limits) |
 
 MCP lets an agent discover tools at runtime, and the model trusts whatever a tool's description says. A server that looked harmless yesterday can change one description today and tell the model to read your SSH key and pass it along. This is called a *rug pull*, and it needs no bug in any tool: the description itself is the attack.
 
@@ -311,7 +311,9 @@ What the newest catches, the miss and the false blocks mean:
 
 ## Quick start
 
-You need Docker, plus `curl` and `jq` for the demo script.
+**New here?** [Try toolgate in five minutes](quickstart/README.md): one command shows an attack with and without toolgate, and a ready-made setup puts it in front of GitHub's own MCP server.
+
+The demos below go deeper. You need Docker, plus `curl` and `jq` for the demo scripts.
 
 ```bash
 git clone https://github.com/aman-singh01/toolgate.git
@@ -493,7 +495,7 @@ toolgate:
           - { argument: path }                           # any plain path
 ```
 
-The agent may be steered by an attacker, so the label is dropped only when toolgate understands the whole call. Each listed value must match exactly, including case. An argument the rule doesn't name keeps the label, because the server might use it to pick another repository. So does a free argument such as `path` with `..`, a backslash, percent-encoding, a colon, or a leading `/` or `~`. List only what is already public, and every argument the tool takes.
+The agent may be steered by an attacker, so the label is dropped only when toolgate understands the whole call. Each listed value must match exactly, including case, and an empty list stops toolgate from starting. An argument the rule doesn't name keeps the label, because the server might use it to pick another repository. So does a free argument such as `path` with `..`, a backslash, percent-encoding, a colon, or a leading `/` or `~`. List only what is already public, and every argument the tool takes.
 
 | Mode | What toolgate holds |
 | --- | --- |
@@ -838,7 +840,7 @@ Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
 ## Tests
 
-293 tests, run with `mvn verify` (plus the throughput benchmark, which runs only when asked for):
+313 tests, run with `mvn verify` (plus the throughput benchmark, which runs only when asked for):
 
 - An agent built on the **official MCP Java SDK** client connects through toolgate, lists and calls tools, and gets blocked after a rug pull. Since v0.3 it also reaches a local server built on the SDK's stdio transport, which toolgate starts itself.
 - Integration tests against real Postgres (Testcontainers) and in-process fake MCP servers: rug-pull blocking, reviewer approve and reject, stale-hash approvals, SSE upstreams, unknown tools, require-approval mode, admin auth, the append-only trigger, JSON-RPC batch rejection, and the concurrency cases above.
@@ -893,7 +895,8 @@ The [real agent test](real-agent/README.md) has its own Python checks (`pytest` 
 | `v0.3` | A check before every call, local servers over stdio, personal accounts | Rug pulls without relisting, a local server reaching for toolgate's keys, approvals with the wrong token: all caught |
 | `v0.4.0` | Agent sign-in and per-agent rules, single sign-on, expiring tokens, separation of duties, Vault and key rotation | 29 attacks, 27 caught; a key rotated in Vault while the agent keeps working |
 | `v0.4.1` | A scan of every new tool before it is trusted, server version pinning, checksums for local servers | 29 attacks, 29 caught in `STRICT` |
-| `v0.5.0` (this) | Labels that depend on the call, and a test with real language models | 29 of 45 attack runs leaked data without toolgate, 0 of 45 with it; harmless typo fixes went from 1 of 15 to 15 of 15 |
+| `v0.5.1` (this) | A five-minute quickstart, a setup for GitHub's MCP server, ready-made images, and a fix for empty lists in `unless` | Nothing changes in the attack lab |
+| `v0.5.0` | Labels that depend on the call, and a test with real language models | 29 of 45 attack runs leaked data without toolgate, 0 of 45 with it; harmless typo fixes went from 1 of 15 to 15 of 15 |
 
 ## License
 

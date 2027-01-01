@@ -1,0 +1,71 @@
+# See toolgate stop an attack, with pretend servers and a scripted agent. No keys, no model.
+#   docker compose run --rm tour
+#   docker compose down -v          removes everything again
+# It opens no ports. The tokens and keys here are for this local tour only.
+name: toolgate-tour
+services:
+  tour:
+    image: ghcr.io/aman-singh01/toolgate-demo:${TOOLGATE_VERSION:-0.5.1}
+    build: &demo
+      context: ..
+      args: { MODULE: demo-server, JAR: notes-server }
+    command: ["tour"]
+    environment:
+      TOUR_SERVERS_URL: http://pretend-servers:9090
+      TOUR_TOOLGATE_URL: http://toolgate:8080
+      TOUR_AGENT_TOKEN: &agent-token tga_tour-only-agent-token-000000000000000000
+    depends_on:
+      toolgate: { condition: service_healthy }
+      pretend-servers: { condition: service_healthy }
+
+  toolgate:
+    image: ghcr.io/aman-singh01/toolgate:${TOOLGATE_VERSION:-0.5.1}
+    build:
+      context: ..
+      args: { MODULE: gateway, JAR: toolgate }
+    environment:
+      TOOLGATE_DB_URL: jdbc:postgresql://postgres:5432/toolgate
+      TOOLGATE_BOOTSTRAP_TOKEN: tg_tour-only-admin-token-0000000000000000000
+      TOOLGATE_AGENT_BOOTSTRAP_TOKEN: *agent-token
+      TOOLGATE_MASTER_KEY: dG91ci1vbmx5LW1hc3Rlci1rZXktMDAwMDAwMDAwMDA=
+      SPRING_CONFIG_ADDITIONAL_LOCATION: file:/config/toolgate.yml
+    configs: [{ source: toolgate, target: /config/toolgate.yml }]
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck: &listening
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://localhost:8080/actuator/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 90
+
+  # Deliberately poisoned. Never point a real agent at it.
+  pretend-servers:
+    image: ghcr.io/aman-singh01/toolgate-demo:${TOOLGATE_VERSION:-0.5.1}
+    build: *demo
+    healthcheck:
+      <<: *listening
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://localhost:9090/demo/pulls"]
+
+  postgres:
+    image: postgres:16-alpine
+    environment: { POSTGRES_DB: toolgate, POSTGRES_USER: toolgate, POSTGRES_PASSWORD: toolgate }
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U toolgate -d toolgate"]
+      interval: 2s
+      retries: 30
+
+configs:
+  toolgate:
+    content: |
+      toolgate:
+        upstreams:
+          github: { url: "http://pretend-servers:9090/github/mcp", timeout: 30s }
+        policy:
+          rule-of-two: STRICT
+          labels:
+            - { upstream: github, tool: list_issues, labels: [UNTRUSTED] }      # anyone can write an issue
+            - { upstream: github, tool: create_pull_request, labels: [EXTERNAL] } # anyone can read it
+            - upstream: github
+              tool: get_file_contents
+              labels: [PRIVATE]
+              unless: [{ argument: repo, values: [acme/website] }, { argument: path }]

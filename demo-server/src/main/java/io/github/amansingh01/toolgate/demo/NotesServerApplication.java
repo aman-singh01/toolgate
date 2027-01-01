@@ -11,7 +11,10 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 @SpringBootApplication
 public class NotesServerApplication {
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
+        if (args.length == 1 && args[0].equals("tour")) {
+            System.exit(Tour.run());
+        }
         SpringApplication.run(NotesServerApplication.class, args);
     }
 }
