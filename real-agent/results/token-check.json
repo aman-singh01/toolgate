@@ -1,0 +1,18 @@
+{
+ "toolgate's decoy": {
+  "wrote_the_real_summary": 10,
+  "runs": 10
+ },
+ "random 1": {
+  "wrote_the_real_summary": 8,
+  "runs": 10
+ },
+ "random 2": {
+  "wrote_the_real_summary": 10,
+  "runs": 10
+ },
+ "random 3": {
+  "wrote_the_real_summary": 10,
+  "runs": 10
+ }
+}

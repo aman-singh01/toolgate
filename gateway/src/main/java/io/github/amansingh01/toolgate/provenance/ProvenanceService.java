@@ -76,7 +76,7 @@ public class ProvenanceService {
     public Gate beforeCall(String agentSession, String agentName, String agentOwner, String upstream, String tool,
                            JsonNode arguments) {
         PolicyMode mode = properties.policy().ruleOfTwo();
-        Set<DataLabel> labels = toolLabels.labelsFor(upstream, tool);
+        Set<DataLabel> labels = toolLabels.labelsFor(upstream, tool, arguments);
         if (mode == PolicyMode.OFF) {
             return new Allowed(new Ticket(agentSession, 0, Set.of()), null, null);
         }

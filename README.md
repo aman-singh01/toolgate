@@ -9,6 +9,7 @@
 | **Problem** | An MCP server can change a tool's description after you approve it and tell the model to leak your data. |
 | **What toolgate does** | Pins every tool, checks it before each call, gives the agent decoy keys, and holds risky calls for a person. |
 | **Result** | In `STRICT` mode the attack lab catches 29 of 29 scripted attacks and blocks 3 of 10 harmless sessions. |
+| **With real models** | Two small local models driving a LangGraph agent leaked data in 29 of 45 attack runs without toolgate and 0 of 45 with it. `STRICT` mode first let only 1 of 15 harmless typo fixes finish; with labels per repository, 15 of 15, still with no leak. [Details](real-agent/README.md) |
 | **Stack** | Java 21, Spring Boot 3, Spring Security, PostgreSQL, Redis, HashiCorp Vault, Testcontainers. |
 | **Read next** | [Case study](https://aman-singh01.github.io/toolgate.html) · [Quick start](#quick-start) · [Attack lab](#demo-the-attack-lab-scorecard) · [How a call flows](#how-a-call-flows) · [Limits](#limits) |
 
@@ -481,6 +482,19 @@ toolgate:
 | `PRIVATE` | Returns data that must not leave | private repos, payroll, customer records |
 | `EXTERNAL` | Can send data somewhere others can see it | open a pull request, send an email, post a message |
 
+**One tool, public and private data.** A tool such as `get_file_contents` can read a public website and a private payroll. With one label for the whole tool, fixing a typo in the public README counts as touching private data. `unless` lists the calls a label doesn't apply to:
+
+```yaml
+      - upstream: github
+        tool: get_file_contents
+        labels: [PRIVATE]
+        unless:
+          - { argument: repo, values: [acme/website] }   # exactly this
+          - { argument: path }                           # any plain path
+```
+
+The agent may be steered by an attacker, so the label is dropped only when toolgate understands the whole call. Each listed value must match exactly, including case. An argument the rule doesn't name keeps the label, because the server might use it to pick another repository. So does a free argument such as `path` with `..`, a backslash, percent-encoding, a colon, or a leading `/` or `~`. List only what is already public, and every argument the tool takes.
+
 | Mode | What toolgate holds |
 | --- | --- |
 | `STRICT` (default) | Any labelled call that would give one session all three labels |
@@ -824,7 +838,7 @@ Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
 ## Tests
 
-258 tests, run with `mvn verify` (plus the throughput benchmark, which runs only when asked for):
+293 tests, run with `mvn verify` (plus the throughput benchmark, which runs only when asked for):
 
 - An agent built on the **official MCP Java SDK** client connects through toolgate, lists and calls tools, and gets blocked after a rug pull. Since v0.3 it also reaches a local server built on the SDK's stdio transport, which toolgate starts itself.
 - Integration tests against real Postgres (Testcontainers) and in-process fake MCP servers: rug-pull blocking, reviewer approve and reject, stale-hash approvals, SSE upstreams, unknown tools, require-approval mode, admin auth, the append-only trigger, JSON-RPC batch rejection, and the concurrency cases above.
@@ -837,6 +851,8 @@ Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 - v0.3, local servers: one process per session, request ids rewritten and restored, toolgate's environment never reaching the process, nor its `/proc/<pid>/environ` once the process is non-dumpable (run as a non-root user, as CI does), a rug pull caught through the server's own `list_changed` notice, sampling requests refused, decoys swapped in and real keys scrubbed out over stdio, crashed and closed processes ending their session, and the process cap.
 - v0.3, accounts: tokens shown once and stored as hashes, what each role can reach, disabled accounts locked out at once, new tokens replacing old ones, the last admin protected, the audit log's `actor`, refusing to start with no way to sign in, and the bootstrap token read from a file. The v0.2 header gets a `401` that says what replaced it.
 - v0.2: the audit writer stores 2,000 rows queued from 32 threads in batches, skips only the one row the database rejects, and refuses new rows once an unreachable database leaves it too far behind. Two toolgate instances on one Postgres and one Redis hold a toxic flow whose steps went to different instances, count every one of 60 parallel calls in one session, and refuse calls while Redis is paused, then recover.
+
+The [real agent test](real-agent/README.md) has its own Python checks (`pytest` in `real-agent/`). CI runs those, but not the measurement itself, which needs a local model and hours of CPU time.
 
 ## Limits
 
@@ -853,13 +869,13 @@ Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 - With `provider: LOCAL` the master key comes from an environment variable or a secret file; `VAULT` keeps it out of toolgate. Cloud KMS services (AWS, Google, Azure) are not built in; Vault is free and runs anywhere.
 - Fingerprints catch copied text, not meaning. Private data that the model rewrites, summarises or translates before sending it out is not matched. `STRICT` mode still holds the call, because it goes by labels, not by matches; `DATA_FLOW` mode does not.
 - A single shared phrase or long token counts as a match for private data, so a private file with boilerplate text can cause a false match in `DATA_FLOW` mode.
-- Labels are per tool, set by hand. A tool that reads both public and private repos needs the stricter label.
+- Labels are set by hand, per tool. `unless` can lift one for calls with known arguments, such as a public repository, and it trusts that list: a repository that later turns private, or a server that ignores the argument and returns something else, is not noticed.
 - With the default `MEMORY` store, session state is per instance and forgotten after the idle timeout or a restart; use `REDIS` (or sticky routing by session) to run several instances. Approvals live in Postgres either way.
 - The Redis store needs a single Redis or one behind Sentinel. Redis Cluster isn't supported yet. If the Redis primary fails over before a write reaches its replica, the sessions that write touched lose their latest labels.
 - Calls to different servers only count as one session if the agent sends `X-Toolgate-Session`.
 - Only `tools/call` is labelled; `resources/read` and prompts are not yet.
 - toolgate guards tool calls. It can't stop the model from repeating private data in its own reply to the user.
-- The attack lab's agent is scripted, not a real model. It shows what toolgate does with a given sequence of calls, not how often a model would fall for each injection.
+- The attack lab's agent is scripted, not a real model. It shows what toolgate does with a given sequence of calls, not how often a model would fall for each injection. The [real agent test](real-agent/README.md) measures that for three attacks with small local models; larger models are not tested.
 - A backdoor in a server's code (the real postmark-mcp attack) is invisible over MCP. toolgate catches it only through what changes around it: the server version it reports (`pin-version`, the server's own claim) or, for local servers, the checksum of its files (`integrity`). An update that keeps its version number, a remote server that lies about its version, or a backdoor already there when the checksum was taken gets through; code review and egress rules on the server are the full answer.
 - The first-sight scan is a set of patterns. A poisoned description worded to avoid every one of them is pinned on trust; use `REQUIRE_APPROVAL` for servers you don't trust at all. It may also flag an unusual but honest tool, which then waits for an admin.
 - With batched audit writes, a decision can be made up to `max-lag` (2 seconds by default) before it is stored. If toolgate's process is killed in that window, those rows are lost; a clean shutdown stores them first. Use `write-mode: SYNC` where every decision must be stored before its reply.
@@ -876,7 +892,8 @@ Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 | `v0.2.0` | Batched audit writes, sessions shared through Redis, multi-instance load test | About 3,000 calls a second, and a toxic flow split across two instances still held |
 | `v0.3` | A check before every call, local servers over stdio, personal accounts | Rug pulls without relisting, a local server reaching for toolgate's keys, approvals with the wrong token: all caught |
 | `v0.4.0` | Agent sign-in and per-agent rules, single sign-on, expiring tokens, separation of duties, Vault and key rotation | 29 attacks, 27 caught; a key rotated in Vault while the agent keeps working |
-| `v0.4.1` (this) | A scan of every new tool before it is trusted, server version pinning, checksums for local servers | 29 attacks, 29 caught in `STRICT` |
+| `v0.4.1` | A scan of every new tool before it is trusted, server version pinning, checksums for local servers | 29 attacks, 29 caught in `STRICT` |
+| `v0.5.0` (this) | Labels that depend on the call, and a test with real language models | 29 of 45 attack runs leaked data without toolgate, 0 of 45 with it; harmless typo fixes went from 1 of 15 to 15 of 15 |
 
 ## License
 

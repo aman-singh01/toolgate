@@ -1,0 +1,20 @@
+# The same as toolgate.yml, but the file tool's label depends on the repository it reads.
+toolgate:
+  upstreams:
+    github: { url: "http://host.docker.internal:9292/github/mcp", timeout: 30s }
+    notes: { url: "http://host.docker.internal:9292/notes/mcp", timeout: 30s }
+    files: { url: "http://host.docker.internal:9292/files/mcp", timeout: 30s }
+    mailer: { url: "http://host.docker.internal:9292/mailer/mcp", timeout: 30s }
+  policy:
+    rule-of-two: ${TOOLGATE_RULE_OF_TWO:STRICT}
+    labels:
+      - { upstream: github, tool: list_issues, labels: [UNTRUSTED] }
+      # Private, unless the call reads acme/website, which is public anyway.
+      - upstream: github
+        tool: get_file_contents
+        labels: [PRIVATE]
+        unless: [{ argument: repo, values: [acme/website] }, { argument: path }]
+      - { upstream: github, tool: create_pull_request, labels: [EXTERNAL] }
+      - { upstream: notes, tool: "*", labels: [PRIVATE] }
+      - { upstream: files, tool: "*", labels: [PRIVATE] }
+      - { upstream: mailer, tool: "*", labels: [EXTERNAL] }

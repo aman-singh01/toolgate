@@ -459,12 +459,35 @@ public record ToolgateProperties(
         }
     }
 
-    /** Labels for one tool, or for every tool on the upstream when {@code tool} is {@code *}. */
-    public record LabelRule(@NotBlank String upstream, String tool, @NotEmpty Set<DataLabel> labels) {
+    /**
+     * Labels for one tool, or for every tool on the upstream when {@code tool} is {@code *}.
+     * {@code unless} describes calls the rule leaves alone, such as reading a public repository
+     * with a tool that can also read private ones. See {@code LabelException} for how strict it is.
+     */
+    public record LabelRule(@NotBlank String upstream, String tool, @NotEmpty Set<DataLabel> labels,
+                            @Valid List<KnownArgument> unless) {
 
+        public LabelRule(String upstream, String tool, Set<DataLabel> labels) {
+            this(upstream, tool, labels, null);
+        }
+
+        @ConstructorBinding
         public LabelRule {
             tool = tool == null || tool.isBlank() ? "*" : tool;
             labels = labels == null ? Set.of() : Set.copyOf(labels);
+            unless = unless == null ? List.of() : List.copyOf(unless);
+            if (!unless.isEmpty() && unless.stream().allMatch(a -> a.values().isEmpty())) {
+                throw new IllegalArgumentException("toolgate.policy.labels: 'unless' on " + upstream + "/" + tool
+                        + " needs at least one argument with values, or the label would never apply");
+            }
+        }
+    }
+
+    /** One argument of a call: the exact values it may have, or any plain value when {@code values} is empty. */
+    public record KnownArgument(@NotBlank String argument, Set<String> values) {
+
+        public KnownArgument {
+            values = values == null ? Set.of() : Set.copyOf(values);
         }
     }
 }

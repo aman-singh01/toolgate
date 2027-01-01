@@ -7,3 +7,8 @@ target/
 .DS_Store
 .env
 attack-lab-results/
+
+# real-agent (Python)
+real-agent/.venv/
+__pycache__/
+.pytest_cache/
