@@ -104,7 +104,7 @@ The same lab measures what the controls get wrong and what they cost:
 - **Latency.** Audit rows are stored in batches since v0.2, so a call no longer waits for its own
   database write. The v0.3 check against the server's current definition costs one `tools/list`
   per upstream every 2 seconds, shared by every call waiting at that moment; on the benchmark
-  machine it is within run-to-run noise. See the README for numbers.
+  machine it is within run-to-run noise. See [Design](design.md) for numbers.
 - **The re-check window.** A server's tool list is kept for `recheck-max-age` (2 seconds). A
   change in that window can get one call through before the next fetch sees it; `0s` closes the
   window at the cost of one `tools/list` per call (shared between concurrent calls).

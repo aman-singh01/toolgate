@@ -23,7 +23,7 @@ import org.springframework.boot.web.context.WebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
 
 /**
- * The throughput comparison in the README: what the v0.3 check before every call costs, with and
+ * The throughput comparison in docs/design.md: what the v0.3 check before every call costs, with and
  * without the 2 second tool list cache. Not part of the normal build, because it takes a
  * few minutes and its numbers depend on the machine:
  *

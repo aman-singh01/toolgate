@@ -1,0 +1,21 @@
+# Tests
+
+What the tests check. Back to the [README](../README.md).
+
+## Tests
+
+313 tests, run with `mvn verify` (plus the throughput benchmark, which runs only when asked for):
+
+- An agent built on the **official MCP Java SDK** client connects through toolgate, lists and calls tools, and gets blocked after a rug pull. Since v0.3 it also reaches a local server built on the SDK's stdio transport, which toolgate starts itself.
+- Integration tests against real Postgres (Testcontainers) and in-process fake MCP servers: rug-pull blocking, reviewer approve and reject, stale-hash approvals, SSE upstreams, unknown tools, require-approval mode, admin auth, the append-only trigger, JSON-RPC batch rejection, and the concurrency cases above.
+- Unit tests for the fingerprint and the description diff.
+- Decoy secrets: the decoy goes out and the real value never does, the swap at the right destination, blocks at the wrong upstream or tool, base64 disguise, `resources/read` and notifications, reply redaction, revoked tripwires, input validation, and 40 concurrent sessions each getting the right swap. Unit tests cover decoy shapes for common key formats, every encoding the scanner handles, and the cipher (fresh nonces, the wrong master key, a ciphertext moved to another secret).
+- Provenance and approvals: the toxic flow held with its exact reason and nothing sent upstream, base64 disguise, two-of-three sessions allowed, the `X-Toolgate-Session` header tying three servers together, approve then retry once, changed arguments, deny, reused pending requests, approval expiry, the approver role's limits, audited decisions, the session view, `DATA_FLOW` and `MONITOR` modes, and the parallel race above. Unit tests cover the fingerprints, every encoding the flow scanner handles, label rules, and every policy mode and order.
+- The attack lab: every scenario runs against a real toolgate and Postgres in both Rule of Two modes and must match its recorded outcome, including the known misses and false blocks. The load test must finish without errors, and the metrics endpoint must count the blocks the lab caused and refuse the wrong keys. The lab's own tests check that every attack succeeds without toolgate in the way, so a catch means toolgate stopped it.
+- Metrics: decision counters, the overhead timer, and that unknown methods can't add new labels.
+- v0.3, the check before every call: a tool changed without the agent listing tools again is blocked and recorded once, a tool the server stopped listing is blocked, a failed check refuses the call and recovers, an expired session's `404` is passed on, and paged tool lists are followed. Unit tests check that the tool list is kept for its max age, that 50 calls at once share one fetch, and that the check looks like any client's `tools/list`.
+- v0.3, local servers: one process per session, request ids rewritten and restored, toolgate's environment never reaching the process, nor its `/proc/<pid>/environ` once the process is non-dumpable (run as a non-root user, as CI does), a rug pull caught through the server's own `list_changed` notice, sampling requests refused, decoys swapped in and real keys scrubbed out over stdio, crashed and closed processes ending their session, and the process cap.
+- v0.3, accounts: tokens shown once and stored as hashes, what each role can reach, disabled accounts locked out at once, new tokens replacing old ones, the last admin protected, the audit log's `actor`, refusing to start with no way to sign in, and the bootstrap token read from a file. The v0.2 header gets a `401` that says what replaced it.
+- v0.2: the audit writer stores 2,000 rows queued from 32 threads in batches, skips only the one row the database rejects, and refuses new rows once an unreachable database leaves it too far behind. Two toolgate instances on one Postgres and one Redis hold a toxic flow whose steps went to different instances, count every one of 60 parallel calls in one session, and refuse calls while Redis is paused, then recover.
+
+The [real agent test](../real-agent/README.md) has its own Python checks (`pytest` in `real-agent/`). CI runs those, but not the measurement itself, which needs a local model and hours of CPU time.

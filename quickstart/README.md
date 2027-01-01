@@ -115,8 +115,8 @@ Read the arguments before you approve. An approval covers one retry of that exac
 - **Ten tools.** GitHub's server has more than 40. This setup serves the ten that have a label: reading issues, pull requests and files, and writing comments, branches, files and pull requests. To add one, add it to `X-MCP-Tools` in [compose.yml](github/compose.yml) and give it a label.
 - **Issues in a private repository count as a stranger's text.** So reading one and then writing is held. `TOOLGATE_RULE_OF_TWO=DATA_FLOW` in `.env` holds a call only if private data is found in it. That asks you less often, and can miss private data that was reworded.
 - **Several chats can count as one.** If the server gives out no session ids, all calls from your agent count as one session until an hour passes without a call. To start fresh sooner, add the header `X-Toolgate-Session: work-1` to your agent's settings and change the value.
-- **For one person.** You answer your own agent's requests here. For a team, give each person an account and each agent its own rules: see [Accounts](../README.md#accounts) and [Agents](../README.md#agents).
-- **What it can't do** is in the [limits](../README.md#limits) and the [threat model](../docs/threat-model.md).
+- **For one person.** You answer your own agent's requests here. For a team, give each person an account and each agent its own rules: see [Accounts](../docs/setup.md#accounts) and [Agents](../docs/setup.md#agents).
+- **What it can't do** is in the [limits](../docs/limits.md) and the [threat model](../docs/threat-model.md).
 
 ## If something goes wrong
 
