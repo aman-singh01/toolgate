@@ -1,0 +1,31 @@
+# toolgate and its database for the real-agent test, on port 18080. The tokens and keys are for this
+# local test only.  docker compose -f real-agent/compose.yml up -d --build --wait
+name: toolgate-real-agent
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment: { POSTGRES_DB: toolgate, POSTGRES_USER: toolgate, POSTGRES_PASSWORD: toolgate }
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U toolgate -d toolgate"]
+      interval: 2s
+      retries: 30
+  toolgate:
+    build:
+      context: ..
+      args: { MODULE: gateway, JAR: toolgate }
+    mem_limit: 640m
+    environment:
+      TOOLGATE_DB_URL: jdbc:postgresql://postgres:5432/toolgate
+      TOOLGATE_BOOTSTRAP_TOKEN: tg_local-demo-admin-token-change-me-00000
+      TOOLGATE_AGENT_BOOTSTRAP_TOKEN: tga_local-demo-agent-token-change-me-0000
+      TOOLGATE_MASTER_KEY: ZGVtby1vbmx5LW1hc3Rlci1rZXktY2hhbmdlLW1lISE=
+      TOOLGATE_RULE_OF_TWO: ${TOOLGATE_RULE_OF_TWO:-STRICT}
+      SPRING_CONFIG_ADDITIONAL_LOCATION: file:/config/toolgate.yml
+    volumes: ["./${TOOLGATE_CONFIG:-toolgate.yml}:/config/toolgate.yml:ro"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    ports: ["127.0.0.1:18080:8080"]
+    depends_on: { postgres: { condition: service_healthy } }
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/localhost/8080'"]
+      interval: 3s
+      retries: 60

@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.5.0] - 2027-01-01
+
+Tested with real language models for the first time, and fixed what that showed.
+
+### A test with real models
+
+- `real-agent/` runs a LangGraph agent, driven by a local model in Ollama, against four poisoned MCP
+  servers, with and without toolgate. With Ministral 3B and Qwen 3.5 4B, 29 of 45 attack runs got
+  through without toolgate and 0 of 45 with it. Every run is recorded in `real-agent/results/`.
+- It also showed a cost: in `STRICT` mode only 1 of 15 harmless typo fixes was finished, because the
+  file tool was labelled private even when it read a public README.
+
+### Labels that depend on the call
+
+- A rule in `toolgate.policy.labels` can have `unless`, a list of arguments and the exact values they
+  may have, for calls the label doesn't apply to, such as reading a public repository. Any argument
+  the rule doesn't name, a value that differs in any way, or a path that could leave the repository
+  keeps the label.
+- With it, 15 of 15 typo fixes were finished in the real agent test and still 0 of 45 attacks got through.
+- Nothing changes for rules without `unless`. The attack lab's own rules and results are the same:
+  29 of 29 attacks caught in `STRICT`, 3 of 10 harmless sessions blocked.
+
+### Upgrading from 0.4.1
+
+- Nothing to change. `unless` is optional.
+
 ## [0.4.1] - 2026-12-19
 
 Closes the two attacks 0.4.0 still missed. The lab now catches all 29 attacks in `STRICT` and 28 in
