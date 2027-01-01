@@ -483,10 +483,18 @@ public record ToolgateProperties(
         }
     }
 
-    /** One argument of a call: the exact values it may have, or any plain value when {@code values} is empty. */
+    /**
+     * One argument of a call: the exact values it may have, or any plain value when {@code values}
+     * is left out. A list that is there but empty, such as an unset environment variable, is refused:
+     * read as "any value" it would make every repository public.
+     */
     public record KnownArgument(@NotBlank String argument, Set<String> values) {
 
         public KnownArgument {
+            if (values != null && (values.isEmpty() || values.stream().anyMatch(String::isBlank))) {
+                throw new IllegalArgumentException("toolgate.policy.labels: 'unless' has an empty value for the argument "
+                        + argument + ". List the exact values, or leave 'values' out to allow any plain value");
+            }
             values = values == null ? Set.of() : Set.copyOf(values);
         }
     }

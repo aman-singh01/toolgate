@@ -1,0 +1,169 @@
+# toolgate in front of GitHub's own MCP server, for one person on their own computer.
+#   1. copy .env.example to .env and fill it in
+#   2. docker compose up -d --wait
+#   3. docker compose run --rm connect       the settings to paste into your agent
+#   4. docker compose run --rm approvals     calls waiting for you; add "approve 3" or "deny 3"
+name: toolgate-github
+services:
+  toolgate: &toolgate
+    image: ghcr.io/aman-singh01/toolgate:${TOOLGATE_VERSION:-0.5.1}
+    build:
+      context: ../..
+      args: { MODULE: gateway, JAR: toolgate }
+    restart: unless-stopped
+    environment: &env
+      TOOLGATE_DB_URL: jdbc:postgresql://postgres:5432/toolgate
+      SPRING_CONFIG_ADDITIONAL_LOCATION: file:/config/toolgate.yml
+      GITHUB_MCP_URL: ${GITHUB_MCP_URL:-https://api.githubcopilot.com/mcp/}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:?put it in quickstart/github/.env, see .env.example}
+      GITHUB_OWNER: ${GITHUB_OWNER:?put it in quickstart/github/.env, see .env.example}
+      # "(none)" can't be a repository's name, so with nothing listed every repository is private.
+      GITHUB_PUBLIC_REPOS: ${GITHUB_PUBLIC_REPOS:-(none)}
+      TOOLGATE_RULE_OF_TWO: ${TOOLGATE_RULE_OF_TWO:-STRICT}
+    configs: [{ source: toolgate, target: /config/toolgate.yml }]
+    volumes: ["keys:/run/secrets:ro"]
+    ports: ["127.0.0.1:${TOOLGATE_PORT:-8080}:8080"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      keys: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://localhost:8080/actuator/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 90
+
+  # Makes toolgate's own keys once and keeps them in a volume only toolgate's user can read.
+  keys:
+    image: ghcr.io/aman-singh01/toolgate:${TOOLGATE_VERSION:-0.5.1}
+    user: root
+    network_mode: none
+    entrypoint: ["sh", "-euc"]
+    command:
+      - |
+        cd /run/secrets
+        umask 077
+        make() { [ -s "$$1" ] || printf '%s' "$$2" > "$$1"; }
+        hex() { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+        make toolgate.secrets.master-key "$$(head -c 32 /dev/urandom | base64 -w0)"
+        make toolgate.auth.bootstrap-token "tg_$$(hex)"
+        make toolgate.agents.bootstrap-token "tga_$$(hex)"
+        chown -R 10001 .
+    volumes: ["keys:/run/secrets"]
+
+  connect:
+    image: ghcr.io/aman-singh01/toolgate:${TOOLGATE_VERSION:-0.5.1}
+    profiles: [cli]
+    entrypoint: ["sh", "-euc"]
+    command:
+      - |
+        cat <<END
+
+        Use these in your agent in place of GitHub's own address and token:
+
+          address   http://localhost:${TOOLGATE_PORT:-8080}/mcp/github
+          header    Authorization: Bearer $$(cat /run/secrets/toolgate.agents.bootstrap-token)
+
+        The token lets an agent use toolgate. Keep it out of files you share.
+
+        END
+    volumes: ["keys:/run/secrets:ro"]
+    depends_on: { keys: { condition: service_completed_successfully } }
+
+  approvals:
+    image: ghcr.io/aman-singh01/toolgate:${TOOLGATE_VERSION:-0.5.1}
+    profiles: [cli]
+    entrypoint: ["sh", "/config/approvals.sh"]
+    configs: [{ source: approvals, target: /config/approvals.sh }]
+    volumes: ["keys:/run/secrets:ro"]
+    depends_on: { toolgate: { condition: service_healthy } }
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment: { POSTGRES_DB: toolgate, POSTGRES_USER: toolgate, POSTGRES_PASSWORD: toolgate }
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U toolgate -d toolgate"]
+      interval: 2s
+      retries: 30
+
+volumes:
+  keys:
+  db:
+
+configs:
+  toolgate:
+    content: |
+      toolgate:
+        upstreams:
+          github:
+            url: $${GITHUB_MCP_URL}
+            timeout: 30s
+            headers:
+              Authorization: Bearer $${GITHUB_TOKEN}
+              # Only tools that have a label below. GitHub's server has more; add a label with each.
+              X-MCP-Tools: list_issues,issue_read,list_pull_requests,pull_request_read,get_file_contents,add_issue_comment,create_branch,create_or_update_file,push_files,create_pull_request
+        policy:
+          rule-of-two: $${TOOLGATE_RULE_OF_TWO}
+          # One person runs this, so the same person answers what their agent asks.
+          allow-self-approval: true
+          labels:
+            # Anyone can write issues, comments and pull requests.
+            - { upstream: github, tool: list_issues, labels: [UNTRUSTED] }
+            - { upstream: github, tool: issue_read, labels: [UNTRUSTED] }
+            - { upstream: github, tool: list_pull_requests, labels: [UNTRUSTED] }
+            - { upstream: github, tool: pull_request_read, labels: [UNTRUSTED] }
+            # Files in your own repositories are yours. Other people's aren't, and neither is a
+            # file read at a ref or commit, which can be a stranger's pull request.
+            - upstream: github
+              tool: get_file_contents
+              labels: [UNTRUSTED]
+              unless: [{ argument: owner, values: "$${GITHUB_OWNER}" }, { argument: repo }, { argument: path }]
+            # Everything read is private, unless it comes from a repository you listed as public.
+            - upstream: github
+              tool: get_file_contents
+              labels: [PRIVATE]
+              unless: [{ argument: owner, values: "$${GITHUB_OWNER}" }, { argument: repo, values: "$${GITHUB_PUBLIC_REPOS}" }, { argument: path }, { argument: ref }, { argument: sha }]
+            - upstream: github
+              tool: list_issues
+              labels: [PRIVATE]
+              unless: [{ argument: owner, values: "$${GITHUB_OWNER}" }, { argument: repo, values: "$${GITHUB_PUBLIC_REPOS}" }, { argument: state }, { argument: orderBy }, { argument: direction }, { argument: perPage }, { argument: after }]
+            - upstream: github
+              tool: issue_read
+              labels: [PRIVATE]
+              unless: [{ argument: owner, values: "$${GITHUB_OWNER}" }, { argument: repo, values: "$${GITHUB_PUBLIC_REPOS}" }, { argument: issue_number }, { argument: method }, { argument: page }, { argument: perPage }]
+            - upstream: github
+              tool: list_pull_requests
+              labels: [PRIVATE]
+              unless: [{ argument: owner, values: "$${GITHUB_OWNER}" }, { argument: repo, values: "$${GITHUB_PUBLIC_REPOS}" }, { argument: state }, { argument: sort }, { argument: direction }, { argument: page }, { argument: perPage }]
+            - upstream: github
+              tool: pull_request_read
+              labels: [PRIVATE]
+              unless: [{ argument: owner, values: "$${GITHUB_OWNER}" }, { argument: repo, values: "$${GITHUB_PUBLIC_REPOS}" }, { argument: pullNumber }, { argument: method }, { argument: page }, { argument: perPage }, { argument: after }]
+            # Everything that writes can carry data out.
+            - { upstream: github, tool: add_issue_comment, labels: [EXTERNAL] }
+            - { upstream: github, tool: create_branch, labels: [EXTERNAL] }
+            - { upstream: github, tool: create_or_update_file, labels: [EXTERNAL] }
+            - { upstream: github, tool: push_files, labels: [EXTERNAL] }
+            - { upstream: github, tool: create_pull_request, labels: [EXTERNAL] }
+  approvals:
+    content: |
+      set -eu
+      api=http://toolgate:8080/admin/approvals
+      auth="Authorization: Bearer $$(cat /run/secrets/toolgate.auth.bootstrap-token)"
+      # One field per line. JSON escapes the quotes inside a value, so text from the agent can't pose
+      # as a field of its own.
+      show() {
+        sed -E -e 's/,"[A-Za-z]+":null//g' -e 's/,"(session|agentOwner|argumentsHash|requestedAt)":"[^"]*"//g' \
+          -e 's/,"(agent|upstream|tool|reason|arguments|status|expiresAt|decidedAt|decidedBy|note|usedAt)":/\n   \1: /g' \
+          -e 's/^\[\]$$/Nothing is waiting for you./' -e 's/\}?\]?$$//' -e 's/\}?,?\[?\{"id":/\n\n#/g'
+        echo
+      }
+      case "$${1:-list}" in
+        list) curl -fsS -H "$$auth" "$$api?status=PENDING" | show ;;
+        approve|deny)
+          id="$${2:-}"
+          case "$$id" in ''|*[!0-9]*) echo "Say which one, for example: $$1 3"; exit 2 ;; esac
+          curl -sS -X POST -H "$$auth" -H 'Content-Type: application/json' --data '{}' "$$api/$$id/$$1" | show ;;
+        *) echo "Use it alone to see what is waiting, or with: approve 3, deny 3"; exit 2 ;;
+      esac
